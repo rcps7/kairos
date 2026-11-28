@@ -289,15 +289,6 @@ fun ChatScreen(vm: MainViewModel) {
             shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         ) {
             Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
-                OutlinedTextField(
-                    input,
-                    { input = it },
-                    Modifier.fillMaxWidth().testTag("input"),
-                    placeholder = { Text("Message Kairos (/help for commands)") },
-                    maxLines = 4,
-                    shape = RoundedCornerShape(16.dp),
-                )
-                Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     OutlinedTextField(
                         input,
