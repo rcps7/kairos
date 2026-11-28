@@ -6,11 +6,15 @@ import android.view.ViewGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
@@ -31,27 +35,51 @@ fun BrowserScreen(app: KairosApp) {
     var note by remember { mutableStateOf("") }
     val canUseAgent = app.characters.can("browser_control")
     Column(Modifier.fillMaxSize().testTag("browser")) {
-        Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            OutlinedTextField(address, { address = it }, Modifier.weight(1f).testTag("browser_url"), singleLine = true,
-                label = { Text("Address") })
-            Spacer(Modifier.width(4.dp))
-            Button(onClick = {
-                scope.launch { note = runCatching { app.browserAgent.goto(address); "" }.getOrElse { "Error: ${it.message}" } }
-            }, modifier = Modifier.testTag("browser_go")) { Text("Go") }
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        address, { address = it },
+                        Modifier.weight(1f).testTag("browser_url"),
+                        singleLine = true,
+                        placeholder = { Text("https://…") },
+                        shape = RoundedCornerShape(12.dp),
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Button(onClick = {
+                        scope.launch { note = runCatching { app.browserAgent.goto(address); "" }
+                            .getOrElse { "Error: ${it.message}" } }
+                    }, modifier = Modifier.testTag("browser_go")) { Text("Go") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TextButton(onClick = { scope.launch { app.browserPage.back() } }) { Text("\u25C0") }
+                    TextButton(onClick = { scope.launch { app.browserPage.forward() } }) { Text("\u25B6") }
+                    TextButton(onClick = { scope.launch { app.browserPage.reload() } }) { Text("Reload") }
+                    TextButton(onClick = { scope.launch { note = app.browserAgent.captcha() } }) { Text("CAPTCHA?") }
+                }
+                if (!canUseAgent) {
+                    Text("The active character can't use browser automation; you can still browse here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (note.isNotEmpty()) {
+                    Text(note, Modifier.testTag("browser_note"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
-        Row(Modifier.padding(horizontal = 6.dp)) {
-            TextButton(onClick = { scope.launch { app.browserPage.back() } }) { Text("\u25C0 Back") }
-            TextButton(onClick = { scope.launch { app.browserPage.forward() } }) { Text("Forward \u25B6") }
-            TextButton(onClick = { scope.launch { app.browserPage.reload() } }) { Text("Reload") }
-            TextButton(onClick = { scope.launch { note = app.browserAgent.captcha() } }) { Text("CAPTCHA?") }
-        }
-        if (!canUseAgent)
-            Text("The active character can't use browser automation; you can still browse here.", Modifier.padding(6.dp))
-        if (note.isNotEmpty()) Text(note, Modifier.padding(6.dp).testTag("browser_note"))
         AndroidView(factory = { _ ->
             app.browserPage.view().also { v -> (v.parent as? ViewGroup)?.removeView(v)
                 v.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT) }
-        }, modifier = Modifier.fillMaxSize().testTag("browser_view"), onRelease = { v -> (v.parent as? ViewGroup)?.removeView(v) })
+        }, modifier = Modifier.weight(1f).fillMaxWidth().testTag("browser_view"),
+            onRelease = { v -> (v.parent as? ViewGroup)?.removeView(v) })
     }
 }
 
@@ -87,63 +115,155 @@ fun SerialScreen(app: KairosApp) {
             delay(60)
         }
     }
-    LazyColumn(Modifier.fillMaxSize().padding(12.dp).testTag("serial")) {
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("serial"),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         item {
             Text("USB serial (OTG)", style = MaterialTheme.typography.titleMedium)
-            Text("Plug an ESP32, Arduino or Pico into the phone with a USB OTG adapter. Supported chips: CDC-ACM, CP210x, CH34x, FTDI.")
-            if (!allowed) Text("The active character is not permitted to use serial peripherals.")
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Switch(checked = allowWrite, onCheckedChange = { allowWrite = it; app.settings.serialWriteAllowed = it },
-                    modifier = Modifier.testTag("serial_allow_write"))
-                Spacer(Modifier.width(8.dp))
-                Text("Allow agent serial writes")
-            }
-            Text("Off by default: an agent (or a web page) must not silently drive a connected board.",
-                style = MaterialTheme.typography.bodySmall)
-            Row { OutlinedButton(onClick = { refresh() }, modifier = Modifier.testTag("serial_refresh")) { Text("Refresh") } }
-            if (ports.isEmpty()) Text("No USB serial devices found.", Modifier.testTag("serial_none"))
+            Text("Plug an ESP32, Arduino or Pico in with a USB OTG adapter. Supported chips: CDC-ACM, CP210x, CH34x, FTDI.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        items(ports, key = { it.id }) { p ->
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                RadioButton(selected = selected == p.id, onClick = { selected = p.id })
-                Text("${p.description} \u00B7 ${p.chip?.label}" + if (p.permitted) "" else " \u00B7 needs permission")
+        if (!allowed) {
+            item {
+                Text("The active character is not permitted to use serial peripherals.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
             }
         }
         item {
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                OutlinedTextField(baud, { baud = it.filter(Char::isDigit) }, Modifier.width(140.dp), label = { Text("Baud") }, singleLine = true)
-                Spacer(Modifier.width(8.dp))
-                Button(enabled = allowed && selected != null, onClick = click@{
-                    val id = selected ?: return@click
-                    if (connected) {
-                        scope.launch { withContext(Dispatchers.IO) { runCatching { app.serialPorts.close(id) } }; connectedId = null; status = "Disconnected." }
-                        return@click
+            SectionCard(title = "Agent write access") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = allowWrite, onCheckedChange = {
+                        allowWrite = it; app.settings.serialWriteAllowed = it
+                    }, modifier = Modifier.testTag("serial_allow_write"))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Allow agent serial writes", style = MaterialTheme.typography.bodyMedium)
+                }
+                Text("Off by default: an agent (or a web page) must not silently drive a connected board.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SectionLabel("Devices")
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { refresh() }, modifier = Modifier.testTag("serial_refresh")) {
+                    Text("Refresh")
+                }
+            }
+        }
+        if (ports.isEmpty()) {
+            item {
+                EmptyState("\uD83D\uDD0C", "No USB serial devices",
+                    "Connect a board with a data-capable cable and tap Refresh.",
+                    modifier = Modifier.testTag("serial_none"))
+            }
+        }
+        items(ports, key = { it.id }) { p ->
+            val picked = selected == p.id
+            Card(
+                onClick = { selected = p.id },
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (picked) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = picked, onClick = { selected = p.id })
+                    Column(Modifier.weight(1f)) {
+                        Text(p.description, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            (p.chip?.label ?: "unknown chip") + if (p.permitted) "" else " \u00B7 needs permission",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                    scope.launch {
-                        val r = withContext(Dispatchers.IO) { runCatching { app.serialPorts.open(id, baud.toIntOrNull() ?: 115200) }.getOrElse { "Error: ${it.message}" } }
-                        status = r
-                        if (r.startsWith("Opened") || r.startsWith("Port")) connectedId = id
-                        refresh()
+                    if (connectedId == p.id) {
+                        Pill("Open", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+                        Spacer(Modifier.width(6.dp))
                     }
-                }, modifier = Modifier.testTag("serial_connect")) { Text(if (connected) "Disconnect" else "Connect") }
+                }
             }
-            if (status.isNotEmpty()) Text(status, Modifier.testTag("serial_status"))
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                OutlinedTextField(line, { line = it }, Modifier.weight(1f), label = { Text("Send (\\n, \\xNN escapes)") }, singleLine = true)
-                Spacer(Modifier.width(6.dp))
-                Checkbox(checked = newline, onCheckedChange = { newline = it })
-                Text("\\n")
-                Button(enabled = connected, onClick = click@{
-                    val id = selected ?: return@click
-                    val data = SerialText.unescape(if (newline) line + "\\n" else line); line = ""
-                    scope.launch { withContext(Dispatchers.IO) { runCatching { app.serialPorts.write(id, data) } } }
-                }) { Text("Send") }
+        }
+        item {
+            SectionCard(title = "Terminal") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        baud, { baud = it.filter(Char::isDigit) },
+                        Modifier.width(120.dp), label = { Text("Baud") }, singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        enabled = allowed && selected != null,
+                        onClick = click@{
+                            val id = selected ?: return@click
+                            if (connected) {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { runCatching { app.serialPorts.close(id) } }
+                                    connectedId = null; status = "Disconnected."
+                                }
+                                return@click
+                            }
+                            scope.launch {
+                                val r = withContext(Dispatchers.IO) {
+                                    runCatching { app.serialPorts.open(id, baud.toIntOrNull() ?: 115200) }
+                                        .getOrElse { "Error: ${it.message}" }
+                                }
+                                status = r
+                                if (r.startsWith("Opened") || r.startsWith("Port")) connectedId = id
+                                refresh()
+                            }
+                        },
+                        modifier = Modifier.testTag("serial_connect"),
+                    ) { Text(if (connected) "Disconnect" else "Connect") }
+                }
+                if (status.isNotEmpty()) StatusLine(status, Modifier.testTag("serial_status"),
+                    isError = status.startsWith("Error"))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        line, { line = it }, Modifier.weight(1f),
+                        label = { Text("Send (\\n, \\xNN escapes)") }, singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Checkbox(checked = newline, onCheckedChange = { newline = it })
+                    Text("\\n", style = MaterialTheme.typography.labelSmall)
+                    Spacer(Modifier.width(4.dp))
+                    Button(enabled = connected, onClick = click@{
+                        val id = selected ?: return@click
+                        val data = SerialText.unescape(if (newline) line + "\\n" else line); line = ""
+                        scope.launch { withContext(Dispatchers.IO) { runCatching { app.serialPorts.write(id, data) } } }
+                    }) { Text("Send") }
+                }
             }
-            Row {
-                OutlinedButton(onClick = { log = "" }) { Text("Clear log") }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SectionLabel("Log")
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { log = "" }) { Text("Clear") }
             }
-            SelectionContainer { Text(log.ifEmpty { "(no data yet)" }, Modifier.padding(top = 8.dp).testTag("serial_log"),
-                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) }
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
+            ) {
+                SelectionContainer {
+                    Text(
+                        log.ifEmpty { "(no data yet)" },
+                        Modifier.padding(10.dp).testTag("serial_log"),
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
         }
     }
 }

@@ -7,11 +7,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -97,58 +100,88 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun KairosRoot(vm: MainViewModel, app: KairosApp) {
     var tab by remember { mutableIntStateOf(0) }
-    val primary = listOf("Chat", "Provider", "Characters", "Memory", "Library", "Plans")
-    val glyphs = listOf("\uD83D\uDCAC", "\u2699", "\uD83C\uDFAD", "\uD83E\uDDE0", "\uD83D\uDCDA", "\uD83D\uDDD2")
-    val secondary = listOf(6 to "Connect", 7 to "Skills", 8 to "Git", 9 to "Media", 10 to "PC", 11 to "Browser", 12 to "Serial")
-    val secondaryLabel = mapOf("Connect" to "Email & Telegram", "Media" to "Media & Voice",
-        "PC" to "PC remote", "Serial" to "USB serial")
+    // Five tabs fit a narrow phone; the rest live under "More". Indices map to the screens below.
+    val primary = listOf(
+        Triple(0, "Chat", "\uD83D\uDCAC"),
+        Triple(1, "LLM", "\u2699"),
+        Triple(2, "Agents", "\uD83C\uDFAD"),
+        Triple(4, "Library", "\uD83D\uDCDA"),
+        Triple(5, "Plans", "\uD83D\uDDD2"),
+    )
+    val primaryTags = listOf("Chat", "Provider", "Characters", "Library", "Plans")
+    val secondary = listOf(6 to "Connect", 7 to "Skills", 8 to "Git", 9 to "Media", 10 to "PC",
+        11 to "Browser", 12 to "Serial", 3 to "Memory")
+    val secondaryLabel = mapOf("Memory" to "Memory", "Connect" to "Email & Telegram",
+        "Skills" to "Skills", "Git" to "Git", "Media" to "Media & Voice",
+        "PC" to "PC remote", "Browser" to "Browser agent", "Serial" to "USB serial")
     Scaffold(
         topBar = {
             var more by remember { mutableStateOf(false) }
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("KAIROS", fontWeight = FontWeight.Bold)
-                        Text("${app.characters.active().name} \u00B7 ${app.settings.activeProvider}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary)
-                    }
-                },
-                actions = {
-                    TextButton(onClick = { more = true }, modifier = Modifier.testTag("more")) { Text("More \u25BE") }
-                    DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
-                        secondary.forEach { (i, t) ->
-                            DropdownMenuItem(
-                                text = { Text(secondaryLabel[t] ?: t) },
-                                onClick = { tab = i; more = false },
-                                modifier = Modifier.testTag("tab_$t"))
+            Column {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text("KAIROS", fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleLarge)
+                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                Box(Modifier.padding(end = 6.dp).size(6.dp)
+                                    .background(MaterialTheme.colorScheme.primary,
+                                        androidx.compose.foundation.shape.CircleShape))
+                                Text("${app.characters.active().name} \u00B7 ${app.settings.activeProvider}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
                         }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-            )
+                    },
+                    actions = {
+                        TextButton(onClick = { more = true }, modifier = Modifier.testTag("more")) {
+                            Text("More \u25BE")
+                        }
+                        DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                            secondary.forEach { (i, t) ->
+                                DropdownMenuItem(
+                                    text = { Text(secondaryLabel[t] ?: t) },
+                                    onClick = { tab = i; more = false },
+                                    modifier = Modifier.testTag("tab_$t"))
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+            }
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                primary.forEachIndexed { i, t ->
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+                primary.forEachIndexed { i, (idx, label, glyph) ->
                     NavigationBarItem(
-                        selected = tab == i,
-                        onClick = { tab = i },
-                        icon = { Text(glyphs[i]) },
-                        label = { Text(t) },
-                        modifier = Modifier.testTag("tab_$t"))
+                        selected = tab == idx,
+                        onClick = { tab = idx },
+                        icon = { Text(glyph, style = MaterialTheme.typography.titleMedium) },
+                        label = { Text(label, maxLines = 1,
+                            style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("tab_${primaryTags[i]}"))
                 }
             }
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            if (tab >= primary.size) {
+            if (tab == 3 || tab >= 6) {
                 val name = secondary.firstOrNull { it.first == tab }?.second ?: "KAIROS"
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text(secondaryLabel[name] ?: name, style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { tab = 0 }, modifier = Modifier.testTag("home")) { Text("Home") }
+                    Text(secondaryLabel[name] ?: name,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f))
+                    TextButton(onClick = { tab = 0 }, modifier = Modifier.testTag("home")) {
+                        Text("\u2190 Chat")
+                    }
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -213,55 +246,144 @@ fun ChatScreen(vm: MainViewModel) {
         if (ok) { listening = true; voiceMsg = "Listening…"; listener.start() } else voiceMsg = "Microphone permission is needed for Talk."
     }
     val list = rememberLazyListState()
-    LaunchedEffect(vm.messages.size) { if (vm.messages.isNotEmpty()) list.animateScrollToItem(vm.messages.size - 1) }
-    Column(Modifier.fillMaxSize().padding(8.dp)) {
-        LazyColumn(Modifier.weight(1f).testTag("messages"), state = list) {
-            items(vm.messages) { m ->
-                val mine = m.role == "user"
-                Row(Modifier.fillMaxWidth().padding(4.dp),
-                    horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
-                    Surface(shape = RoundedCornerShape(12.dp),
-                        color = when (m.role) {
-                            "user" -> MaterialTheme.colorScheme.primaryContainer
-                            "error" -> MaterialTheme.colorScheme.errorContainer
-                            else -> MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        tonalElevation = 2.dp) {
-                        Text(m.text.ifEmpty { "\u2026" }, Modifier.padding(10.dp),
-                            color = when (m.role) {
-                                "user" -> MaterialTheme.colorScheme.onPrimaryContainer
-                                "error" -> MaterialTheme.colorScheme.onErrorContainer
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            })
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(vm.messages.size) {
+        if (vm.messages.isNotEmpty()) list.animateScrollToItem(vm.messages.lastIndex)
+    }
+    // Offer a quick way back to the newest message after scrolling up through history.
+    val showJump = remember {
+        derivedStateOf {
+            val last = list.layoutInfo.visibleItemsInfo.lastOrNull()
+            vm.messages.isNotEmpty() && (last == null || last.index < vm.messages.lastIndex)
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                Modifier.fillMaxSize().testTag("messages"),
+                state = list,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+            ) {
+                items(vm.messages) { m -> MessageBubble(m) }
+            }
+            if (vm.messages.isEmpty()) {
+                EmptyState(
+                    glyph = "\uD83D\uDCAC",
+                    title = "Hi, I'm Kairos",
+                    body = "Ask a question, describe a task, or pick Plan / Execute mode to let me break it into steps.",
+                    modifier = Modifier.align(androidx.compose.ui.Alignment.Center),
+                )
+            }
+            if (showJump.value) {
+                SmallFloatingActionButton(
+                    onClick = { scope.launch { list.animateScrollToItem(vm.messages.lastIndex) } },
+                    modifier = Modifier.align(androidx.compose.ui.Alignment.BottomEnd)
+                        .padding(12.dp).testTag("scroll_bottom"),
+                ) { Text("\u2193") }
+            }
+        }
+        Surface(
+            tonalElevation = 3.dp,
+            shadowElevation = 6.dp,
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        ) {
+            Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                OutlinedTextField(
+                    input,
+                    { input = it },
+                    Modifier.fillMaxWidth().testTag("input"),
+                    placeholder = { Text("Message Kairos (/help for commands)") },
+                    maxLines = 4,
+                    shape = RoundedCornerShape(16.dp),
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Row(
+                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf("chat" to "Chat", "plan" to "Plan", "execute" to "Execute").forEach { (id, label) ->
+                            FilterChip(selected = vm.mode == id, onClick = { vm.mode = id },
+                                label = { Text(label) }, modifier = Modifier.testTag("mode_$id"))
+                        }
+                        FilterChip(selected = vm.speak, onClick = { vm.toggleSpeak() },
+                            label = { Text("Speak") }, modifier = Modifier.testTag("speak"))
                     }
+                    Spacer(Modifier.width(4.dp))
+                    if (vm.busy) {
+                        CircularProgressIndicator(Modifier.size(18.dp).testTag("busy"), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (listening) { listener.stop(); listening = false; voiceMsg = "" }
+                            else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("talk"),
+                    ) { Text(if (listening) "\u25A0" else "\uD83C\uDF99") }
+                    Spacer(Modifier.width(4.dp))
+                    Button(
+                        onClick = { vm.send(input); input = "" },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("send"),
+                    ) { Text("Send") }
                 }
+                if (listening) {
+                    LinearProgressIndicator(progress = { level },
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp).testTag("voice_meter"))
+                }
+                if (voiceMsg.isNotEmpty()) StatusLine(voiceMsg, Modifier.testTag("voice_msg"))
+                if (vm.status.isNotEmpty()) StatusLine(vm.status)
             }
         }
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            OutlinedTextField(input, { input = it }, Modifier.weight(1f).testTag("input"),
-                placeholder = { Text("Message Kairos (/help for commands)") })
-            Spacer(Modifier.width(4.dp))
-            OutlinedButton(onClick = {
-                if (listening) { listener.stop(); listening = false; voiceMsg = "" }
-                else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
-            }, contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.testTag("talk")) { Text(if (listening) "Stop" else "Talk") }
-            Spacer(Modifier.width(4.dp))
-            Button(onClick = { vm.send(input); input = "" }, modifier = Modifier.testTag("send")) {
-                Text("Send")
+    }
+}
+
+/** One chat bubble: user turns are tinted and end-aligned, agent turns sit on the surface. */
+@Composable
+private fun MessageBubble(m: UiMsg) {
+    val mine = m.role == "user"
+    val isError = m.role == "error"
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        horizontalAlignment = if (mine) androidx.compose.ui.Alignment.End
+        else androidx.compose.ui.Alignment.Start,
+    ) {
+        Text(
+            if (mine) "You" else if (isError) "Error" else "Kairos",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 2.dp),
+        )
+        Surface(
+            shape = RoundedCornerShape(
+                topStart = if (mine) 18.dp else 6.dp,
+                topEnd = if (mine) 6.dp else 18.dp,
+                bottomStart = 18.dp,
+                bottomEnd = 18.dp,
+            ),
+            color = when {
+                isError -> MaterialTheme.colorScheme.errorContainer
+                mine -> MaterialTheme.colorScheme.primaryContainer
+                else -> MaterialTheme.colorScheme.surfaceVariant
+            },
+            modifier = Modifier.padding(horizontal = if (mine) 24.dp else 4.dp),
+        ) {
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(
+                    m.text.ifEmpty { "\u2026" },
+                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    color = when {
+                        isError -> MaterialTheme.colorScheme.onErrorContainer
+                        mine -> MaterialTheme.colorScheme.onPrimaryContainer
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
         }
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            listOf("chat" to "Chat", "plan" to "Plan", "execute" to "Execute").forEach { (id, label) ->
-                FilterChip(selected = vm.mode == id, onClick = { vm.mode = id }, label = { Text(label) },
-                    modifier = Modifier.padding(end = 6.dp).testTag("mode_$id"))
-            }
-            FilterChip(selected = vm.speak, onClick = { vm.toggleSpeak() }, label = { Text("Speak") },
-                modifier = Modifier.padding(end = 6.dp).testTag("speak"))
-            if (vm.busy) Text("working…", Modifier.testTag("busy"))
-        }
-        if (listening) LinearProgressIndicator(progress = { level }, modifier = Modifier.fillMaxWidth().testTag("voice_meter"))
-        if (voiceMsg.isNotEmpty()) Text(voiceMsg, Modifier.testTag("voice_msg"))
-        if (vm.status.isNotEmpty()) Text(vm.status)
     }
 }
 
@@ -276,52 +398,129 @@ fun ProviderScreen(vm: MainViewModel, app: KairosApp) {
     var models by remember(pid) { mutableStateOf(s.cachedModels(pid)) }
     var expanded by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("LLM provider")
+    var refreshing by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("LLM provider", style = MaterialTheme.typography.titleMedium)
+        Text("Kairos talks to any OpenAI-compatible endpoint. Keys stay on the device.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         Providers.PRESETS.forEach { p ->
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                RadioButton(selected = pid == p.id, onClick = { pid = p.id })
-                Text(p.name)
+            val picked = pid == p.id
+            Card(
+                onClick = { pid = p.id },
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (picked) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = picked, onClick = { pid = p.id })
+                    Column(Modifier.weight(1f)) {
+                        Text(p.name, style = MaterialTheme.typography.titleSmall)
+                        if (s.activeProvider == p.id) {
+                            Text("Active", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    if (picked) Text("\u2713", color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                }
             }
         }
-        OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("API URL") })
-        OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth().testTag("api_key"), label = { Text("API key") },
-            visualTransformation = PasswordVisualTransformation())
+        SectionLabel("Connection")
+        OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("API URL") },
+            singleLine = true, shape = MaterialTheme.shapes.small)
+        OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth().testTag("api_key"),
+            label = { Text("API key") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(), shape = MaterialTheme.shapes.small)
         ExposedDropdownMenuBox(expanded, { expanded = it }) {
-            OutlinedTextField(model, { model = it }, Modifier.menuAnchor().fillMaxWidth(), label = { Text("Model") })
+            OutlinedTextField(model, { model = it }, Modifier.menuAnchor().fillMaxWidth(),
+                label = { Text("Model") }, singleLine = true, shape = MaterialTheme.shapes.small)
             ExposedDropdownMenu(expanded, { expanded = false }) {
-                models.forEach { m -> DropdownMenuItem(text = { Text(m) }, onClick = { model = m; expanded = false }) }
+                if (models.isEmpty()) {
+                    DropdownMenuItem(text = { Text("No models cached — refresh") }, onClick = { expanded = false })
+                }
+                models.forEach { m ->
+                    DropdownMenuItem(text = { Text(m) }, onClick = { model = m; expanded = false })
+                }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Button(onClick = {
                 s.setApiUrl(pid, url); s.setModel(pid, model); app.secrets.put(SecureStore.apiKeyName(pid), key)
                 s.activeProvider = pid; saved = "Saved. Active provider: $pid"
             }, modifier = Modifier.testTag("save_provider")) { Text("Save & activate") }
-            OutlinedButton(onClick = {
+            OutlinedButton(enabled = !refreshing, onClick = {
                 s.setApiUrl(pid, url); app.secrets.put(SecureStore.apiKeyName(pid), key)
-                vm.refreshModels(pid) { models = it }
-            }) { Text("Refresh models") }
+                refreshing = true
+                vm.refreshModels(pid) { models = it; refreshing = false }
+            }) {
+                if (refreshing) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text("Refresh models")
+            }
         }
-        if (saved.isNotEmpty()) Text(saved)
-        if (vm.status.isNotEmpty()) Text(vm.status)
-        Text("API keys are encrypted with the Android Keystore and never leave the device except to the provider.")
+        if (saved.isNotEmpty()) StatusLine(saved, Modifier.testTag("provider_saved"))
+        if (vm.status.isNotEmpty()) StatusLine(vm.status)
+        Text("API keys are encrypted with the Android Keystore and never leave the device except to the provider.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(8.dp))
     }
 }
 
 @Composable
 fun CharacterScreen(app: KairosApp) {
     var active by remember { mutableStateOf(app.characters.activeId) }
-    LazyColumn(Modifier.fillMaxSize().padding(12.dp)) {
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("characters"),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item {
+            Text("Agent characters", style = MaterialTheme.typography.titleMedium)
+            Text("Each preset has its own personality and set of allowed tools. Tap one to activate it.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         items(app.characters.all) { c ->
-            Card(onClick = { app.characters.activeId = c.id; app.settings.activeCharacter = c.id; active = c.id },
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Column(Modifier.padding(10.dp)) {
-                    Text((if (active == c.id) "● " else "") + c.name, style = MaterialTheme.typography.titleMedium)
-                    Text(c.description)
+            val selected = active == c.id
+            Card(
+                onClick = { app.characters.activeId = c.id; app.settings.activeCharacter = c.id; active = c.id },
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        InitialAvatar(c.name)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(c.name, style = MaterialTheme.typography.titleSmall)
+                            Text(c.description, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        }
+                        if (selected) {
+                            Spacer(Modifier.width(6.dp))
+                            Pill("Active", MaterialTheme.colorScheme.primary,
+                                MaterialTheme.colorScheme.onPrimary)
+                        }
+                    }
                     val caps = c.capabilities ?: app.characters.allCapabilities
-                    Text("Tools: " + caps.joinToString { app.characters.labels[it] ?: it },
-                        style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(8.dp))
+                    PillRow(caps.map { app.characters.labels[it] ?: it })
                 }
             }
         }
@@ -333,15 +532,33 @@ fun MemoryScreen(app: KairosApp) {
     var items by remember { mutableStateOf(app.store.allMemories()) }
     var text by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Row {
-            OutlinedTextField(text, { text = it }, Modifier.weight(1f), label = { Text("Remember…") })
-            Button(onClick = { app.store.remember(text); text = ""; items = app.store.allMemories() }) { Text("Add") }
-        }
-        LazyColumn {
-            items(items) { m ->
-                Row(Modifier.fillMaxWidth().padding(4.dp)) {
-                    Text(m.content, Modifier.weight(1f))
-                    TextButton(onClick = { app.store.forget(m.id); items = app.store.allMemories() }) { Text("Forget") }
+        Text("Memory", style = MaterialTheme.typography.titleMedium)
+        Text("Facts Kairos keeps between sessions (${items.size}).", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().testTag("memory_input"),
+            label = { Text("Remember…") }, maxLines = 3, shape = MaterialTheme.shapes.small)
+        Button(
+            enabled = text.isNotBlank(),
+            onClick = { app.store.remember(text); text = ""; items = app.store.allMemories() },
+            modifier = Modifier.align(androidx.compose.ui.Alignment.End).padding(top = 6.dp).testTag("memory_add"),
+        ) { Text("Remember") }
+        Spacer(Modifier.height(4.dp))
+        if (items.isEmpty()) {
+            EmptyState("\uD83E\uDDE0", "Nothing remembered yet",
+                "Say “remember that…” in chat, or add a fact above. The agent recalls these when relevant.")
+        } else {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(items) { m ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text(m.content, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = { app.store.forget(m.id); items = app.store.allMemories() }) {
+                                Text("Forget")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -359,8 +576,15 @@ fun LibraryScreen(app: KairosApp) {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Row {
-            OutlinedTextField(url, { url = it }, Modifier.weight(1f).testTag("learn_url"), label = { Text("Learn from URL") }, singleLine = true)
+        Text("Knowledge library", style = MaterialTheme.typography.titleMedium)
+        Text("Pages Kairos has read (${docs.size}). Add a URL or search what is already here.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            OutlinedTextField(url, { url = it }, Modifier.weight(1f).testTag("learn_url"),
+                label = { Text("Learn from URL") }, singleLine = true, shape = MaterialTheme.shapes.small)
+            Spacer(Modifier.width(6.dp))
             Button(enabled = !busy && url.isNotBlank(), onClick = {
                 busy = true; status = "Learning…"
                 scope.launch {
@@ -368,19 +592,42 @@ fun LibraryScreen(app: KairosApp) {
                     catch (e: Exception) { "Failed: ${e.message}" }
                     docs = app.store.allDocuments(); busy = false
                 }
-            }) { Text("Learn") }
+            }) {
+                if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                else Text("Learn")
+            }
         }
-        OutlinedTextField(query, { query = it; docs = if (it.isBlank()) app.store.allDocuments() else app.store.searchDocuments(it, 50) },
-            Modifier.fillMaxWidth(), label = { Text("Search library") }, singleLine = true)
-        if (status.isNotEmpty()) Text(status)
-        LazyColumn {
-            items(docs) { d ->
-                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Column(Modifier.padding(10.dp)) {
-                        Text(d.title.ifBlank { d.url }, style = MaterialTheme.typography.titleSmall)
-                        Text(d.url, style = MaterialTheme.typography.bodySmall)
-                        Text(d.summary.take(600))
-                        TextButton(onClick = { app.store.deleteDocument(d.id); docs = app.store.allDocuments() }) { Text("Delete") }
+        Spacer(Modifier.height(6.dp))
+        OutlinedTextField(
+            query,
+            { q -> query = q; docs = if (q.isBlank()) app.store.allDocuments() else app.store.searchDocuments(q, 50) },
+            Modifier.fillMaxWidth(), label = { Text("Search library") }, singleLine = true,
+            shape = MaterialTheme.shapes.small,
+        )
+        if (status.isNotEmpty()) StatusLine(status, isError = status.startsWith("Failed"))
+        Spacer(Modifier.height(4.dp))
+        if (docs.isEmpty()) {
+            EmptyState("\uD83D\uDCDA", "The library is empty",
+                "Share a documentation page or article and Kairos will keep a readable copy for later.")
+        } else {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(docs) { d ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 2.dp)) {
+                            Text(d.title.ifBlank { d.url }, style = MaterialTheme.typography.titleSmall)
+                            Text(d.url, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(4.dp))
+                            Text(d.summary.take(600), style = MaterialTheme.typography.bodySmall,
+                                maxLines = 5,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = {
+                                    app.store.deleteDocument(d.id); docs = app.store.allDocuments()
+                                }) { Text("Delete") }
+                            }
+                        }
                     }
                 }
             }
@@ -394,14 +641,72 @@ fun LibraryScreen(app: KairosApp) {
 fun PlansScreen(app: KairosApp) {
     var plans by remember { mutableStateOf(app.store.list(100)) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1500); plans = app.store.list(100) } }
-    LazyColumn(Modifier.fillMaxSize().padding(12.dp).testTag("plans")) {
-        if (plans.isEmpty()) item { Text("No plans yet. Switch the chat to Plan or Execute mode and describe a goal.") }
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("plans"),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item {
+            Text("Plans", style = MaterialTheme.typography.titleMedium)
+            Text("Durable goals survive restarts; every step is tracked as it runs.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (plans.isEmpty()) {
+            item {
+                EmptyState("\uD83D\uDDD2", "No plans yet",
+                    "Switch the chat to Plan or Execute mode and describe a goal. The steps appear here.")
+            }
+        }
         items(plans) { p ->
-            Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Column(Modifier.padding(10.dp)) {
-                    Text("${p.goal} [${p.status}]", style = MaterialTheme.typography.titleSmall)
-                    p.steps.forEach { s -> Text("${s.idx + 1}. [${s.status}] ${s.title}") }
-                    TextButton(onClick = { app.store.delete(p.id); plans = app.store.list(100) }) { Text("Delete") }
+            val done = p.steps.count { it.status == "done" }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(p.goal, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.width(6.dp))
+                        val (pillColor, pillText) = when (p.status.lowercase()) {
+                            "done", "complete", "completed" ->
+                                MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                            "failed", "error" ->
+                                MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+                            else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Pill(p.status, pillColor, pillText)
+                    }
+                    if (p.steps.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { done.toFloat() / p.steps.size },
+                            modifier = Modifier.fillMaxWidth().height(4.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    p.steps.forEach { s ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.Top) {
+                            Text(
+                                when (s.status) {
+                                    "done" -> "\u2713"; "failed", "error" -> "\u2717"
+                                    "running" -> "\u25D0"; else -> "\u25CB"
+                                },
+                                Modifier.width(18.dp),
+                                color = when (s.status) {
+                                    "done" -> MaterialTheme.colorScheme.primary
+                                    "failed", "error" -> MaterialTheme.colorScheme.error
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Text("${s.idx + 1}. ${s.title}", Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { app.store.delete(p.id); plans = app.store.list(100) }) {
+                            Text("Delete")
+                        }
+                    }
                 }
             }
         }
@@ -440,7 +745,14 @@ fun ConnectScreen(app: KairosApp) {
 
     LazyColumn(Modifier.fillMaxSize().padding(12.dp).testTag("connect")) {
         item {
-            Text("Email (IMAP/SMTP over SSL)", style = MaterialTheme.typography.titleMedium)
+            Text("Email & Telegram", style = MaterialTheme.typography.titleMedium)
+            Text("Read mail, send messages, and let Kairos answer on Telegram.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            SectionLabel("Email")
+            Text("IMAP / SMTP over SSL", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(6.dp))
             OutlinedTextField(addr, { addr = it }, Modifier.fillMaxWidth(), label = { Text("Email address") }, singleLine = true)
             OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(), label = { Text("Password / app password") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation())
@@ -538,8 +850,11 @@ fun SkillsScreen(app: KairosApp) {
 
     LazyColumn(Modifier.fillMaxSize().padding(12.dp).testTag("skills")) {
         item {
+            Text("Skills", style = MaterialTheme.typography.titleMedium)
             Text("Skills run as JavaScript in a sandbox with no file, network or Java access; they reach KAIROS only through the `kairos` object.",
-                style = MaterialTheme.typography.bodySmall)
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
         }
         items(list) { sk ->
             Card(onClick = { name = sk.name; desc = sk.description; code = app.skills.readSource(sk.name); status = "Loaded ${sk.name}." },
@@ -638,6 +953,11 @@ fun GitScreen(app: KairosApp) {
 
     LazyColumn(Modifier.fillMaxSize().padding(12.dp).testTag("git")) {
         item {
+            Text("Git", style = MaterialTheme.typography.titleMedium)
+            Text("Repositories live in the app's private storage. Push is opt-in and never forced.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
             Toggle("Git enabled", enabled, "git_enabled") { enabled = it }
             Toggle("Allow pull / clone", allowPull, "git_pull_ok") { allowPull = it }
             Toggle("Allow push (never forced)", allowPush, "git_push_ok") { allowPush = it }

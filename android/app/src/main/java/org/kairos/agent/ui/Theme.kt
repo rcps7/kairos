@@ -5,7 +5,9 @@ package org.kairos.agent.ui
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -16,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 
 // Brand palette (desktop KAIROS: fluorescent green on a near-black surface).
 private val Green = Color(0xFF00E676)
@@ -63,9 +66,19 @@ private val KairosTypography = Typography().let { base ->
     base.copy(
         titleLarge = base.titleLarge.copy(fontWeight = FontWeight.SemiBold),
         titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+        titleSmall = base.titleSmall.copy(fontWeight = FontWeight.SemiBold),
         labelSmall = base.labelSmall.copy(fontFamily = FontFamily.Monospace),
     )
 }
+
+/** Soft, rounded corners throughout; cards and sheets read as one family. */
+private val KairosShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+)
 
 @Composable
 fun KairosTheme(
@@ -80,5 +93,5 @@ fun KairosTheme(
         darkTheme -> KairosDark
         else -> KairosLight
     }
-    MaterialTheme(colorScheme = colors, typography = KairosTypography, content = content)
+    MaterialTheme(colorScheme = colors, typography = KairosTypography, shapes = KairosShapes, content = content)
 }
