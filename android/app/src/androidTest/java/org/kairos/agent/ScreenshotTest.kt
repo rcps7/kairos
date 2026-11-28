@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // KAIROS for Android — Developed by RC. Captures screenshots of the main screens for the
-// F-Droid listing. Run on an emulator/device; the PNGs are written to the app's external
+// F-Droid listing. Run on an emulator/device; the PNGs are written to the app's internal
 // files dir and pulled by CI (see .github/workflows/android.yml).
 package org.kairos.agent
 
 import android.graphics.Bitmap
+import android.view.View
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -18,6 +19,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 
 @RunWith(AndroidJUnit4::class)
 class ScreenshotTest {
@@ -54,6 +58,55 @@ class ScreenshotTest {
         compose.waitForIdle()
     }
 
+    /** Serve a small self-contained page over loopback so the Browser shot has real content. */
+    private fun withLocalPage(block: (String) -> Unit) {
+        val server = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
+        val page = """
+            <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+            <style>
+              body{margin:0;font-family:system-ui,sans-serif;background:#0e1116;color:#e6edf3}
+              .bar{padding:14px 16px;border-bottom:1px solid #262e39;color:#00e676;font-weight:600}
+              .wrap{padding:18px 16px}
+              h1{font-size:20px;margin:0 0 8px}
+              p{color:#b6c2cf;line-height:1.5;font-size:13px}
+              .card{background:#151a21;border:1px solid #262e39;border-radius:12px;padding:14px;margin-top:14px}
+              .tag{display:inline-block;background:#0a3d1f;color:#9dffc4;border-radius:20px;
+                   padding:3px 10px;font-size:11px;margin:6px 6px 0 0}
+            </style></head><body>
+            <div class="bar">Kairos · Browser agent</div>
+            <div class="wrap">
+              <h1>Page under agent control</h1>
+              <p>Kairos reads this page, clicks links and fills forms. You can watch every step and
+                 solve a CAPTCHA yourself when one appears.</p>
+              <div class="card">
+                <b>Session</b>
+                <p>http://127.0.0.1 · sandbox demo</p>
+                <span class="tag">read DOM</span><span class="tag">click</span>
+                <span class="tag">fill form</span><span class="tag">screenshot</span>
+              </div>
+            </div></body></html>
+        """.trimIndent().toByteArray()
+        thread(isDaemon = true) {
+            runCatching {
+                while (true) {
+                    server.accept().use { s ->
+                        runCatching { s.getInputStream().read(ByteArray(4096)) }
+                        val head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n" +
+                            "Content-Length: ${page.size}\r\nConnection: close\r\n\r\n"
+                        s.getOutputStream().apply {
+                            write(head.toByteArray()); write(page); flush()
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            block("http://127.0.0.1:${server.localPort}/")
+        } finally {
+            runCatching { server.close() }
+        }
+    }
+
     @Test
     fun captureMainScreens() {
         shot("chat")
@@ -61,7 +114,18 @@ class ScreenshotTest {
         tab("tab_Characters"); shot("characters")
         tab("tab_Library"); shot("library")
         tab("tab_Plans"); shot("plans")
-        moreTab("tab_Browser"); shot("browser")
+        moreTab("tab_Browser")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+            .applicationContext as KairosApp
+        withLocalPage { url ->
+            runCatching { kotlinx.coroutines.runBlocking { app.browserPage.load(url) } }
+            // WebView ignores the canvas translation when drawing into a bitmap; force a
+            // software layer for the capture so it lands inside its bounds.
+            val web = app.browserPage.view()
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { web.setLayerType(View.LAYER_TYPE_SOFTWARE, null) }
+            shot("browser")
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { web.setLayerType(View.LAYER_TYPE_HARDWARE, null) }
+        }
         moreTab("tab_Serial"); shot("serial")
         moreTab("tab_PC"); shot("pc")
         val files = dir.listFiles()?.filter { it.extension == "png" } ?: emptyList()

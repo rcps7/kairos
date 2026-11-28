@@ -105,7 +105,7 @@ fun KairosRoot(vm: MainViewModel, app: KairosApp) {
         Triple(0, "Chat", "\uD83D\uDCAC"),
         Triple(1, "LLM", "\u2699"),
         Triple(2, "Agents", "\uD83C\uDFAD"),
-        Triple(4, "Library", "\uD83D\uDCDA"),
+        Triple(4, "Docs", "\uD83D\uDCDA"),
         Triple(5, "Plans", "\uD83D\uDDD2"),
     )
     val primaryTags = listOf("Chat", "Provider", "Characters", "Library", "Plans")
