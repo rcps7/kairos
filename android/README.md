@@ -68,40 +68,28 @@ release build falls back to the debug key so the APKs are still installable (F-D
 
 ## F-Droid
 
-- Metadata file: [`fdroid-metadata.yml`](fdroid-metadata.yml) — copy it into `fdroiddata` as
-  `metadata/org.kairos.agent.yml`.
-- Listing text and changelogs: `fastlane/metadata/android/en-US/` (F-Droid imports Fastlane
-  metadata and changelogs automatically).
-- Phone screenshots: `fastlane/metadata/android/en-US/images/phoneScreenshots/` (captured from
-  the emulator by CI, see the **Android** workflow's `kairos-screenshots` artifact).
-- Reproducible-build settings (no dependency metadata blob, no self-update) are already applied
-  in `app/build.gradle.kts`.
+- Metadata file: [`fdroid-metadata.yml`](fdroid-metadata.yml) (goes to
+  `fdroiddata/metadata/org.kairos.agent.yml`).
+- Listing: `fastlane/metadata/android/en-US/` — title, descriptions, changelogs and the
+  512x512 icon; phone screenshots in `images/phoneScreenshots/` (captured from the emulator
+  by CI, see the **Android** workflow's `kairos-screenshots` artifact).
+- Gradle 8.10.2 is pinned in `gradle/wrapper/gradle-wrapper.properties` so F-Droid's
+  `gradlew-fdroid` picks a compatible version.
+- Reproducible-build settings (no dependency metadata blob, no self-update) are applied in
+  `app/build.gradle.kts`.
 
 ### Submitting to F-Droid
 
-F-Droid builds the `fdroid` flavour from source; no binaries are uploaded by us. First-time
-submission:
+F-Droid builds the `fdroid` flavour from source; no binaries are uploaded by us.
 
-1. Fork <https://gitlab.com/fdroid/fdroiddata> and create a branch.
-2. Copy `android/fdroid-metadata.yml` to `metadata/org.kairos.agent.yml`.
-3. Check the build entry:
-   - `commit` must be a **full 40-character SHA** of a pushed commit F-Droid can clone.
-   - `versionCode` / `versionName` must match `android/app/build.gradle.kts`.
-   - `AllowedAPKSigningKeys` is the SHA-256 of the GitHub-release signing certificate
-     (`apksigner verify --print-certs app-fdroid-release.apk`). F-Droid re-signs the APK it
-     builds with its own key; this entry just lets a device move between the two.
-4. Validate and build locally with the F-Droid tooling:
-   ```sh
-   pip install fdroidserver
-   fdroid lint org.kairos.agent
-   cd fdroiddata && fdroid build -v -l org.kairos.agent
-   ```
-   `fdroid lint` must report no errors. Warnings about the network are normal in a sandbox.
-5. Commit, push to your fork and open a **merge request** against `fdroiddata:master` with
-   "New app: KAIROS" in the title.
-6. A reviewer will confirm reproducibility (they rebuild the APK and compare it). Expect
-   follow-up questions in the MR; respond there. Once merged, the app appears in the next
-   index update (usually within a week).
+```sh
+python android/scripts/open_fdroid_mr.py --check     # offline compliance check
+GITLAB_TOKEN=... python android/scripts/open_fdroid_mr.py --submit   # opens the MR
+```
+
+The full walkthrough (manual route, Docker build, review expectations, how to cut the next
+release) is in [`fdroid/README.md`](fdroid/README.md); the MR text is
+[`fdroid/MR_DESCRIPTION.md`](fdroid/MR_DESCRIPTION.md).
 
 Notes specific to this project:
 

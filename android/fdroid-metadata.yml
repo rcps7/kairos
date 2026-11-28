@@ -1,9 +1,8 @@
 # F-Droid metadata for KAIROS (org.kairos.agent).
 #
-# Copy this file into the F-Droid data repository as
-#   metadata/org.kairos.agent.yml
-# and open a merge request against https://gitlab.com/fdroid/fdroiddata.
-# The step-by-step process is documented in android/README.md ("Submitting to F-Droid").
+# Submit with:  python android/scripts/open_fdroid_mr.py
+# (or copy this file into fdroiddata as metadata/org.kairos.agent.yml; see
+# android/fdroid/README.md for the manual steps).
 #
 # When cutting a new release:
 #   1. Bump versionCode/versionName in android/app/build.gradle.kts.
@@ -40,10 +39,12 @@ Builds:
     gradle:
       - fdroid
     output: app/build/outputs/apk/fdroid/release/app-fdroid-release.apk
-    # Fingerprint of the certificate that signs the GitHub release APKs
-    # (CN=RC, O=Kairos, OU=Android Release). F-Droid still signs its own builds;
-    # this only lets devices switch between the two without an uninstall.
-    AllowedAPKSigningKeys: 7c6f186ea4be84fbec70c6ad6d42a19ced6536973e013f35d90bec89ec7c427c
+
+# SHA-256 of the certificate that signs the GitHub release APKs
+# (CN=RC, O=Kairos, OU=Android Release). It pins our key for reproducible
+# builds; F-Droid still signs its own build with its own key until a
+# reproducible build is verified.
+AllowedAPKSigningKeys: 7c6f186ea4be84fbec70c6ad6d42a19ced6536973e013f35d90bec89ec7c427c
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9.]+-android\.[0-9]+$
