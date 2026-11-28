@@ -19,6 +19,14 @@ First Android release.
 - Media download (audio/video) is available in the separate **full** build (yt-dlp);
   the **fdroid** build omits it.
 
+### UI
+- Material 3 redesign: chat bubbles with selectable text and an empty state, provider
+  cards, character avatars with capability pills, plan progress bars and status chips.
+- Five-tab bottom bar (Chat, LLM, Agents, Docs, Plans) plus a "More" menu for the rest;
+  every screen scrolls cleanly on small phones.
+- Polished browser toolbar, USB serial device cards and terminal, and consistent
+  cards, spacing and status lines across the app.
+
 ### Security
 - Secrets are stored with the Android Keystore (AES-256-GCM); nothing is kept in plain text.
 - The PC remote protocol rejects tampered, replayed and stale requests.
