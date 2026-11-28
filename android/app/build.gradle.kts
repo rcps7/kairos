@@ -24,12 +24,14 @@ android {
      *    be built by the mainline F-Droid repository.
      *  - `full`: adds youtubedl-android (yt-dlp + ffmpeg) for on-device media download; distributed via
      *    IzzyOnDroid / GitHub Releases.
+     *
+     * Both report the same versionName so the F-Droid metadata (`CurrentVersion`) matches the git tag
+     * exactly; they are told apart by the APK file name and `BuildConfig.FLAVOR`.
      */
     flavorDimensions += "distribution"
     productFlavors {
         create("fdroid") {
             dimension = "distribution"
-            versionNameSuffix = "-fdroid"
         }
         create("full") {
             dimension = "distribution"
