@@ -116,6 +116,28 @@ def check() -> int:
             if not found:
                 warnings.append(
                     f"commit {commit[:8]} not found in this clone (fetch it before submitting)")
+            else:
+                # The pinned commit is what F-Droid builds: its version and Gradle
+                # hint must match what we validated here.
+                blob = subprocess.run(
+                    ["git", "-C", str(ROOT), "show", f"{commit}:android/app/build.gradle.kts"],
+                    capture_output=True, text=True,
+                ).stdout
+                pinned_code = re.search(r"versionCode\s*=\s*(\d+)", blob)
+                pinned_name = re.search(r'versionName\s*=\s*"([^"]+)"', blob)
+                if (not pinned_code or not pinned_name
+                        or int(pinned_code.group(1)) != code
+                        or pinned_name.group(1) != name):
+                    problems.append(
+                        f"commit {commit[:8]} has a different versionName/versionCode")
+                wrapper_ok = subprocess.run(
+                    ["git", "-C", str(ROOT), "cat-file", "-e",
+                     f"{commit}:android/gradle/wrapper/gradle-wrapper.properties"],
+                    capture_output=True,
+                ).returncode == 0
+                if not wrapper_ok:
+                    problems.append(
+                        f"commit {commit[:8]} has no android/gradle/wrapper/gradle-wrapper.properties")
         if build.get("AllowedAPKSigningKeys"):
             problems.append("AllowedAPKSigningKeys belongs at the top level, not under Builds")
         if "fdroid" not in str(build.get("gradle", "")):
