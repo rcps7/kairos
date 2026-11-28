@@ -299,22 +299,16 @@ fun ChatScreen(vm: MainViewModel) {
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Row(
-                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        listOf("chat" to "Chat", "plan" to "Plan", "execute" to "Execute").forEach { (id, label) ->
-                            FilterChip(selected = vm.mode == id, onClick = { vm.mode = id },
-                                label = { Text(label) }, modifier = Modifier.testTag("mode_$id"))
-                        }
-                        FilterChip(selected = vm.speak, onClick = { vm.toggleSpeak() },
-                            label = { Text("Speak") }, modifier = Modifier.testTag("speak"))
-                    }
+                    OutlinedTextField(
+                        input,
+                        { input = it },
+                        Modifier.weight(1f).testTag("input"),
+                        placeholder = { Text("Message Kairos…") },
+                        maxLines = 4,
+                        shape = RoundedCornerShape(16.dp),
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                    )
                     Spacer(Modifier.width(4.dp))
-                    if (vm.busy) {
-                        CircularProgressIndicator(Modifier.size(18.dp).testTag("busy"), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(6.dp))
-                    }
                     OutlinedButton(
                         onClick = {
                             if (listening) { listener.stop(); listening = false; voiceMsg = "" }
@@ -329,6 +323,18 @@ fun ChatScreen(vm: MainViewModel) {
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                         modifier = Modifier.testTag("send"),
                     ) { Text("Send") }
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("chat" to "Chat", "plan" to "Plan", "execute" to "Execute").forEach { (id, label) ->
+                        FilterChip(selected = vm.mode == id, onClick = { vm.mode = id },
+                            label = { Text(label) }, modifier = Modifier.testTag("mode_$id"))
+                    }
+                    FilterChip(selected = vm.speak, onClick = { vm.toggleSpeak() },
+                        label = { Text("Speak") }, modifier = Modifier.testTag("speak"))
                 }
                 if (listening) {
                     LinearProgressIndicator(progress = { level },
