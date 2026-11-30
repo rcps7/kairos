@@ -76,11 +76,13 @@ class DeviceTest {
         compose.onNodeWithTag("connect").performScrollToNode(hasTestTag("tg_token"))
         compose.onNodeWithTag("tg_token").performTextInput("not-a-token")
         compose.onNodeWithTag("connect").performScrollToNode(hasTestTag("tg_switch"))
-        compose.onNodeWithTag("tg_switch").performClick()
+        compose.onNodeWithTag("tg_switch")
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         compose.waitUntil(5000) {
             org.kairos.agent.telegram.TelegramService.status.contains("format looks wrong")
         }
-        compose.onNodeWithTag("tg_switch").performClick() // turn back off
+        compose.onNodeWithTag("tg_switch")
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) // turn back off
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KairosApp
         assertFalse(app.settings.telegramEnabled)
         app.secrets.put(SecureStore.TELEGRAM_TOKEN, null)
@@ -94,12 +96,14 @@ class DeviceTest {
         compose.onNodeWithTag("skill_code").performTextInput(
             "// description: device test\nfunction run(k, a) { var s = 0; for (var i = 1; i <= 100; i++) s += i; return 'sum=' + s + ' ' + a.who; }")
         compose.onNodeWithTag("skills").performScrollToNode(hasTestTag("skill_save"))
-        compose.onNodeWithTag("skill_save").performClick()
+        compose.onNodeWithTag("skill_save")
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         assertTrue(app.skills.listSkills().any { it.name == "device_echo" && it.description == "device test" })
         val out = kotlinx.coroutines.runBlocking { app.skills.runSkill("device_echo", mapOf("who" to "android")) }
         assertEquals("sum=5050 android", out)
         compose.onNodeWithTag("skills").performScrollToNode(hasTestTag("skill_run"))
-        compose.onNodeWithTag("skill_run").performClick()
+        compose.onNodeWithTag("skill_run")
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         compose.waitUntil(10000) { compose.onAllNodesWithTag("skill_output").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("skill_output").assertTextContains("sum=5050", substring = true)
         app.skills.deleteSkill("device_echo")

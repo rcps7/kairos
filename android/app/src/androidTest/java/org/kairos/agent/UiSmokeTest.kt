@@ -131,7 +131,8 @@ class UiSmokeTest {
         moreTo("tab_Media")
         compose.onNodeWithTag("media").performScrollToNode(hasTestTag("voice_vosk"))
         val before = app.settings.voiceEngine
-        compose.onNodeWithTag("voice_vosk").performClick()
+        compose.onNodeWithTag("voice_vosk")
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         compose.waitForIdle()
         assertEquals("vosk", app.settings.voiceEngine)
         app.settings.voiceEngine = before
