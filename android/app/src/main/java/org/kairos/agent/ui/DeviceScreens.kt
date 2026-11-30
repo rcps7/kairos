@@ -162,7 +162,7 @@ fun SerialScreen(app: KairosApp) {
         if (ports.isEmpty()) {
             item {
                 EmptyState("\uD83D\uDD0C", "No USB serial devices",
-                    "Connect a board with a data-capable cable and tap Refresh.",
+                    "Connect a board and tap Refresh.",
                     modifier = Modifier.testTag("serial_none"))
             }
         }

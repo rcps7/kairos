@@ -304,13 +304,11 @@ fun ChatScreen(vm: MainViewModel) {
                     body = "Ask a question, describe a task, or pick Plan / Execute mode to let me break it into steps.",
                     modifier = Modifier.align(androidx.compose.ui.Alignment.Center),
                     action = {
-                        Column(
-                            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            listOf("Summarise a page", "Plan a small task", "Explain an error").forEach { text ->
-                                AssistChip(onClick = { input = text }, label = { Text(text) })
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AssistChip(onClick = { input = "Plan a small task" },
+                                label = { Text("Plan a task") })
+                            AssistChip(onClick = { input = "Explain this error" },
+                                label = { Text("Explain an error") })
                         }
                     },
                 )
@@ -1482,14 +1480,22 @@ fun PcScreen(app: KairosApp) {
                     Button(enabled = pairing != null, onClick = {
                         app.secrets.put(SecureStore.REMOTE_PAIRING, link)
                         status = "Paired with ${pairing?.name}."
-                    }, modifier = Modifier.testTag("pc_save")) { Text("Save pairing") }
+                    }, modifier = Modifier.testTag("pc_save"),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text("Save pairing")
+                    }
                     OutlinedButton(onClick = {
                         app.secrets.put(SecureStore.REMOTE_PAIRING, null); link = ""
                         output = ""; jobs = emptyList(); status = "Unpaired."
-                    }) { Text("Forget") }
+                    }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text("Forget")
+                    }
                     OutlinedButton(enabled = !busy, onClick = {
                         io("Connecting…") { c -> val s = c.ping(); scope.launch { status = "Connected: $s" } }
-                    }, modifier = Modifier.testTag("pc_ping")) { Text("Test") }
+                    }, modifier = Modifier.testTag("pc_ping"),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text("Test")
+                    }
                 }
                 if (pairing != null) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
