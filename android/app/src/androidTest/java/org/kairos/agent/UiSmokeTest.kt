@@ -3,7 +3,6 @@
 // the menus are navigable, and the chat/provider/memory/voice controls stay wired.
 package org.kairos.agent
 
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
