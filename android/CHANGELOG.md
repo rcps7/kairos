@@ -1,5 +1,24 @@
 # KAIROS for Android — Changelog
 
+## 0.16.6-android.1 (versionCode 2)
+
+Polished GUI and interaction pass.
+
+- Five-tab navigation (Chat, LLM, Agents, Docs, Plans) plus a scrollable More menu
+  with icons for Memory, Email & Telegram, Skills, Git, Media & Voice, PC remote,
+  Browser agent and USB serial.
+- Chat: empty state with suggestions, asymmetric bubbles with selectable text and
+  role labels, a scroll-to-latest button, a Clear action with confirmation, and
+  IME send.
+- Providers: selectable cards, a searchable model picker (scrollable, current
+  model marked), and a refresh spinner that always clears.
+- Characters, Memory, Library, Plans: avatars, capability pills, empty states,
+  plan progress and status chips, and feedback when remembering facts.
+- Connect, Skills, Git, Media, PC: consistent cards and section labels, monospace
+  output, busy states that disable double taps, and actions disabled until their
+  inputs are valid.
+- Browser and serial: card toolbars, device cards and safer empty states.
+
 ## 0.16.5-android.1 (versionCode 1)
 
 First Android release.

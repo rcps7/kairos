@@ -1,0 +1,8 @@
+UI overhaul: five-tab navigation with a scrollable More menu, chat bubbles with an
+empty state and a Clear action, provider cards with a searchable model picker,
+character avatars and capability pills, plan progress, and card-based
+Connect/Skills/Git/Media/PC screens with a proper browser toolbar.
+
+Fixes: model refresh no longer leaves the button spinning, wide button rows no
+longer clip on small screens, and actions that need a repository, URL or pairing
+are disabled until they can work.

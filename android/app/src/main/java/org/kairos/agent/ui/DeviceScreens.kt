@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,8 +59,10 @@ fun BrowserScreen(app: KairosApp) {
                     }, modifier = Modifier.testTag("browser_go")) { Text("Go") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TextButton(onClick = { scope.launch { app.browserPage.back() } }) { Text("\u25C0") }
-                    TextButton(onClick = { scope.launch { app.browserPage.forward() } }) { Text("\u25B6") }
+                    TextButton(onClick = { scope.launch { app.browserPage.back() } },
+                        modifier = Modifier.semantics { contentDescription = "Back" }) { Text("\u25C0") }
+                    TextButton(onClick = { scope.launch { app.browserPage.forward() } },
+                        modifier = Modifier.semantics { contentDescription = "Forward" }) { Text("\u25B6") }
                     TextButton(onClick = { scope.launch { app.browserPage.reload() } }) { Text("Reload") }
                     TextButton(onClick = { scope.launch { note = app.browserAgent.captcha() } }) { Text("CAPTCHA?") }
                 }
@@ -121,7 +125,6 @@ fun SerialScreen(app: KairosApp) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
-            Text("USB serial (OTG)", style = MaterialTheme.typography.titleMedium)
             Text("Plug an ESP32, Arduino or Pico in with a USB OTG adapter. Supported chips: CDC-ACM, CP210x, CH34x, FTDI.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
