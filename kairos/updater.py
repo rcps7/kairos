@@ -1,9 +1,11 @@
 """Self-update via GitHub Releases.
 
-Kairos checks the latest release of ``rcps7/kairos``. When a newer version is
-available, the release asset (a ZIP of the program files) is downloaded and a
-small batch script replaces the program files and restarts Kairos. User data
-(config, keys, skills, media) is never touched.
+Kairos checks the latest **desktop** release of ``rcps7/kairos``. Mobile releases
+(tags such as ``v0.16.6-android.1``) live in the same repository but are ignored
+here: they carry APK assets, not the desktop update bundle. When a newer desktop
+version is available, the release ZIP is downloaded and a small batch script
+replaces the program files and restarts Kairos. User data (config, keys, skills,
+media) is never touched.
 """
 
 import logging
@@ -24,7 +26,15 @@ logger = logging.getLogger(__name__)
 
 GITHUB_REPO = "rcps7/kairos"
 API_LATEST = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+API_RELEASES = f"https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=30"
 HEADERS = {"User-Agent": "kairos-updater", "Accept": "application/vnd.github+json"}
+
+# Android/iOS builds share the repository but must never be offered to the
+# desktop updater: they have no desktop ZIP asset and a different version line.
+MOBILE_TAG_RE = re.compile(r"-(?:android|ios)(?:[.\-]|$)", re.IGNORECASE)
+# The desktop bundle published by the release workflow.
+DESKTOP_ASSET_SUFFIX = ".zip"
+
 
 # Program files copied during an update (never user data).
 PROGRAM_FILES = [
@@ -71,39 +81,95 @@ def _parse_version(v: str):
     return tuple(out[:3])
 
 
+def is_mobile_tag(tag: str) -> bool:
+    """True for Android/iOS release tags (never a desktop update)."""
+    return bool(MOBILE_TAG_RE.search(tag or ""))
+
+
+def _desktop_asset(assets) -> Optional[dict]:
+    """The desktop update bundle of a release, if it has one."""
+    for asset in assets or []:
+        name = str(asset.get("name", ""))
+        if name.lower().endswith(DESKTOP_ASSET_SUFFIX) and not is_mobile_tag(name):
+            return asset
+    return None
+
+
+def _fetch_json(url: str, timeout: float):
+    response = httpx.get(url, headers=HEADERS, timeout=timeout, follow_redirects=True)
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    return response.json()
+
+
+def select_desktop_release(releases) -> Optional[dict]:
+    """Newest published desktop release that actually ships the update bundle."""
+    for release in releases or []:
+        if release.get("draft") or release.get("prerelease"):
+            continue
+        if is_mobile_tag(str(release.get("tag_name", ""))):
+            continue
+        if _desktop_asset(release.get("assets")) is None:
+            continue
+        return release
+    return None
+
+
 def check_for_update(timeout: float = 10.0) -> dict:
-    """Return info about the latest release and whether an update is available."""
-    try:
-        r = httpx.get(API_LATEST, headers=HEADERS, timeout=timeout, follow_redirects=True)
-        if r.status_code == 404:
-            return {"update_available": False, "error": "No releases published yet."}
-        r.raise_for_status()
-        data = r.json()
-    except Exception as e:
-        return {"update_available": False, "error": str(e)}
-
-    latest = data.get("tag_name", "")
+    """Return info about the newest desktop release and whether it is newer."""
     local = local_version()
+    no_update = {
+        "update_available": False,
+        "local_version": local,
+        "latest_version": local,
+        "notes": "",
+        "published_at": "",
+        "html_url": "",
+        "download_url": None,
+        "asset_name": None,
+        "asset_digest": None,
+        "signature_url": None,
+        "error": None,
+    }
 
-    asset_url = None
+    try:
+        # /releases/latest is convenient, but it returns the newest release of
+        # any kind - including Android builds. Fall back to the full list when
+        # the newest one is not a desktop release.
+        data = _fetch_json(API_LATEST, timeout)
+        if data is not None and (
+            is_mobile_tag(str(data.get("tag_name", "")))
+            or _desktop_asset(data.get("assets")) is None
+        ):
+            data = None
+        if data is None:
+            releases = _fetch_json(API_RELEASES, timeout)
+            if not releases:
+                return {**no_update, "error": "No releases published yet."}
+            data = select_desktop_release(releases)
+            if data is None:
+                return no_update
+    except Exception as e:
+        return {**no_update, "error": str(e)}
+
+    latest = str(data.get("tag_name", ""))
+    if is_mobile_tag(latest):
+        return no_update
+
+    asset = _desktop_asset(data.get("assets")) or {}
+    asset_url = asset.get("browser_download_url")
+    asset_name = asset.get("name")
     asset_digest = None
-    asset_name = None
+    digest = str(asset.get("digest") or "")
+    if digest.startswith("sha256:"):
+        asset_digest = digest.split(":", 1)[1].strip().lower()
+
     sig_url = None
-    for a in data.get("assets", []):
-        if str(a.get("name", "")).lower().endswith(".zip"):
-            asset_url = a.get("browser_download_url")
-            asset_name = a.get("name")
-            digest = a.get("digest") or ""
-            if digest.startswith("sha256:"):
-                asset_digest = digest.split(":", 1)[1].strip().lower()
+    for other in data.get("assets", []):
+        if asset_name and str(other.get("name", "")) == asset_name + ".sig":
+            sig_url = other.get("browser_download_url")
             break
-    for a in data.get("assets", []):
-        nm = str(a.get("name", ""))
-        if asset_name and nm == asset_name + ".sig":
-            sig_url = a.get("browser_download_url")
-            break
-    if not asset_url:
-        asset_url = data.get("zipball_url")
 
     return {
         "update_available": _parse_version(latest) > _parse_version(local),
