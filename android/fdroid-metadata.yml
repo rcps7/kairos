@@ -34,7 +34,7 @@ Repo: https://github.com/rcps7/kairos.git
 Builds:
   - versionName: 0.16.7-android.1
     versionCode: 3
-    commit: 6d2b65ab18ac776bf8ffb1405499581b60098844
+    commit: de8959a9c49593e2c64952d812948a3e37be9ecb
     subdir: android
     gradle:
       - fdroid
