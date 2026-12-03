@@ -1266,6 +1266,27 @@ fun MediaScreen(app: KairosApp) {
     var voskMsg by remember { mutableStateOf("") }
     val systemAvailable = remember { android.speech.SpeechRecognizer.isRecognitionAvailable(ctx) }
     val mediaAvailable = remember { app.media.available() }
+    // User-chosen folder for exported copies (SAF). The picker grants access to just
+    // this folder, so no broad storage permission is required.
+    var treeUri by remember { mutableStateOf(app.settings.mediaTreeUri) }
+    var treeName by remember { mutableStateOf(app.settings.mediaTreeName) }
+    var locationMsg by remember { mutableStateOf("") }
+    val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching {
+                app.mediaExports.persist(uri)
+                require(app.mediaExports.canWrite(uri)) { "That folder does not allow new files." }
+                val name = app.mediaExports.folderName(uri)
+                app.settings.mediaTreeUri = uri.toString()
+                app.settings.mediaTreeName = name
+                treeUri = uri.toString(); treeName = name
+                locationMsg = "New downloads will also be saved to $name."
+            }.onFailure {
+                locationMsg = "Kairos can't save to that folder: ${it.message}"
+            }
+        }
+    }
 
     fun start(fmt: String) {
         if (!app.characters.can("download_media")) { line = "'${app.characters.active().name}' is not permitted to download media."; return }
@@ -1273,13 +1294,35 @@ fun MediaScreen(app: KairosApp) {
         app.mediaScope.launch {
             val msg = try {
                 val m = app.media.download(url, fmt, id) { p, l -> scope.launch { progress = p / 100f; line = l } }
-                "Saved: ${m.title}"
+                val tree = app.settings.mediaTreeUri
+                if (tree.isNotBlank()) {
+                    scope.launch { line = "Saving to ${app.settings.mediaTreeName.ifBlank { "the chosen folder" }}…" }
+                    runCatching { app.mediaExports.export(android.net.Uri.parse(tree), m) }.fold(
+                        onSuccess = { e ->
+                            app.media.index.add(m.copy(
+                                exportedUri = e.uri.toString(),
+                                exportedName = e.name,
+                                exportedFolder = e.folder,
+                            ))
+                            "Saved: ${m.title} (${e.folder})"
+                        },
+                        onFailure = { e ->
+                            "Downloaded to app storage, but the chosen folder failed: ${e.message}"
+                        },
+                    )
+                } else "Saved: ${m.title}"
             } catch (e: Exception) { "Download error: ${e.message}" }
             scope.launch { line = msg; progress = -1f; procId = null; library = app.media.index.list().sortedByDescending { it.createdAt } }
         }
     }
     fun open(item: org.kairos.agent.media.MediaItem, share: Boolean) = runCatching {
-        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", java.io.File(item.path))
+        val local = java.io.File(item.path)
+        val uri = if (local.isFile) {
+            androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", local)
+        } else {
+            item.exportedUri?.let { android.net.Uri.parse(it) }
+                ?: throw IllegalStateException("The file is no longer available.")
+        }
         val mime = if (item.type == "audio") "audio/mpeg" else "video/mp4"
         val i = if (share) android.content.Intent(android.content.Intent.ACTION_SEND).setType(mime).putExtra(android.content.Intent.EXTRA_STREAM, uri)
                 else android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
@@ -1296,6 +1339,37 @@ fun MediaScreen(app: KairosApp) {
                 Text("Download audio or video on this device, and choose how Kairos listens.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SectionCard(
+                    title = "Download location",
+                    subtitle = if (treeUri.isBlank()) "App storage only"
+                    else treeName.ifBlank { "Selected folder" },
+                ) {
+                    Text(
+                        if (treeUri.isBlank())
+                            "Downloads stay inside Kairos. Choose a folder (Downloads, Music, …) to also keep a copy that the Files app and other apps can see."
+                        else "A copy of each new download is saved to this folder. You can change it at any time.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { folderPicker.launch(null) },
+                            modifier = Modifier.testTag("choose_media_folder")) {
+                            Text(if (treeUri.isBlank()) "Choose folder" else "Change folder")
+                        }
+                        if (treeUri.isNotBlank()) {
+                            OutlinedButton(onClick = {
+                                app.settings.mediaTreeUri = ""
+                                app.settings.mediaTreeName = ""
+                                treeUri = ""; treeName = ""; locationMsg = "Using app storage."
+                            }) { Text("Use app storage") }
+                        }
+                    }
+                    if (locationMsg.isNotEmpty()) {
+                        StatusLine(locationMsg, Modifier.testTag("media_location_status"),
+                            isError = locationMsg.contains("can't", true) ||
+                                locationMsg.contains("failed", true))
+                    }
+                }
                 SectionCard(
                     title = "Download",
                     subtitle = if (mediaAvailable) "yt-dlp runs on this device." else "Not available in this build.",
@@ -1360,10 +1434,23 @@ fun MediaScreen(app: KairosApp) {
                                 Spacer(Modifier.width(6.dp))
                                 Pill(if (m.type == "audio") "Audio" else "Video")
                             }
+                            if (!m.exportedFolder.isNullOrBlank()) {
+                                Text("Saved to ${m.exportedFolder}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
                             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                                 TextButton(onClick = { open(m, false) }) { Text("Open") }
                                 TextButton(onClick = { open(m, true) }) { Text("Share") }
                                 TextButton(onClick = {
+                                    m.exportedUri?.let { uri ->
+                                        runCatching {
+                                            android.provider.DocumentsContract.deleteDocument(
+                                                ctx.contentResolver, android.net.Uri.parse(uri))
+                                        }
+                                    }
                                     app.media.index.remove(m.id)
                                     library = app.media.index.list().sortedByDescending { it.createdAt }
                                 }) { Text("Delete") }

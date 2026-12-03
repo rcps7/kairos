@@ -80,6 +80,37 @@ class MediaTest {
         assertTrue(m.index.list().isEmpty())
     }
 
+    @Test fun exportFileNamesAndMime() {
+        assertEquals("Song.mp3", MediaExportNaming.fileName("Song", "audio"))
+        assertEquals("Clip.mp4", MediaExportNaming.fileName("  Clip  ", "video"))
+        assertEquals("a_b_c.mp3", MediaExportNaming.fileName("a/b:c", "audio"))
+        assertEquals("kairos-download.mp4", MediaExportNaming.fileName("   ", "video"))
+        assertEquals("audio/mpeg", MediaExportNaming.mime("audio"))
+        assertEquals("video/mp4", MediaExportNaming.mime("video"))
+    }
+
+    @Test fun exportMetadataSurvivesSerializationAndPrune() {
+        val d = dir()
+        val index = MediaIndex(File(d, "i.json"))
+        val exported = MediaItem(
+            "x", File(d, "gone.mp3").path, "Song", "audio", 1L,
+            exportedUri = "content://tree/doc", exportedName = "Song.mp3",
+            exportedFolder = "Downloads",
+        )
+        index.add(exported)
+        // The local file is gone, but the exported copy keeps the entry listed.
+        val pruned = index.prune()
+        assertEquals(1, pruned.size)
+        assertEquals("Downloads", pruned[0].exportedFolder)
+        assertEquals("content://tree/doc", pruned[0].exportedUri)
+        // Index files written by older versions (without the export fields) still load.
+        val old = File(d, "old.json")
+        old.writeText("""[{"id":"1","path":"${d}/nope","title":"T","type":"video","createdAt":1}]""")
+        val oldItems = MediaIndex(old).list()
+        assertEquals(1, oldItems.size)
+        assertNull(oldItems[0].exportedUri)
+    }
+
     @Test fun mediaToolGating() = runBlocking {
         val d = dir()
         val m = MediaDownloader(FakeEngine(), MediaIndex(File(d, "i.json")), d)

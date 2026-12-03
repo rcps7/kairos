@@ -1,5 +1,15 @@
 # KAIROS for Android — Changelog
 
+## 0.16.7-android.1 (versionCode 3)
+
+- Choose where downloaded media is saved: **Media & Voice -> Download location ->
+  Choose folder**. Android's folder picker grants Kairos access to that folder only
+  (no broad storage permission), and the grant survives restarts.
+- Every new audio/video download is also copied to the chosen folder, so the Files
+  app, Gallery and other apps can find it. The library shows the folder, and
+  Open / Share / Delete handle both copies.
+- Existing downloads stay in the app's storage.
+
 ## 0.16.6-android.1 (versionCode 2)
 
 Polished GUI and interaction pass.

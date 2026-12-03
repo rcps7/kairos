@@ -86,6 +86,17 @@ class Settings(context: Context) {
         get() = p.getBoolean("serial_write_allowed", false)
         set(v) = p.edit().putBoolean("serial_write_allowed", v).apply()
 
+    // ---- Media download location (SAF tree URI; empty = app storage only) ----
+    /** Persisted folder picked with ACTION_OPEN_DOCUMENT_TREE. */
+    var mediaTreeUri: String
+        get() = p.getString("media_tree_uri", "")!!
+        set(v) = p.edit().putString("media_tree_uri", v.trim()).apply()
+
+    /** Display name of the chosen folder, for the UI. */
+    var mediaTreeName: String
+        get() = p.getString("media_tree_name", "")!!
+        set(v) = p.edit().putString("media_tree_name", v.trim()).apply()
+
     // ---- Voice ----
     /** "auto" (system recognizer, Vosk if none), "system" or "vosk". */
     var voiceEngine: String

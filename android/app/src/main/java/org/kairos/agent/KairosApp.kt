@@ -60,6 +60,8 @@ class KairosApp : Application() {
             org.kairos.agent.media.MediaIndex(java.io.File(filesDir, "media.json")),
             getExternalFilesDir("media") ?: java.io.File(filesDir, "media"))
     }
+    /** Saves copies into the folder the user picked (Storage Access Framework). */
+    val mediaExports by lazy { org.kairos.agent.media.MediaExporter(this) }
     fun remote(): org.kairos.agent.remote.RemoteClient? = secrets.get(SecureStore.REMOTE_PAIRING)
         ?.let { runCatching { org.kairos.agent.remote.RemoteClient(org.kairos.agent.remote.PairingLink.parse(it)) }.getOrNull() }
     val browserPage by lazy { org.kairos.agent.browser.WebViewPage(this) }
@@ -195,7 +197,23 @@ class AppBotHost(private val app: KairosApp) : BotHost {
     override suspend fun generateSkill(name: String, description: String) = app.generateSkill(name, description)
     override fun createSkill(name: String, code: String) = app.skills.createSkill(name, code).name
     override suspend fun downloadMedia(url: String, fmt: String): Pair<String, String> =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.media.download(url, fmt).let { it.title to it.path } }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val item = app.media.download(url, fmt)
+            val tree = app.settings.mediaTreeUri
+            if (tree.isNotBlank()) {
+                val exported = runCatching {
+                    app.mediaExports.export(android.net.Uri.parse(tree), item)
+                }.getOrNull()
+                if (exported != null) {
+                    app.media.index.add(item.copy(
+                        exportedUri = exported.uri.toString(),
+                        exportedName = exported.name,
+                        exportedFolder = exported.folder,
+                    ))
+                }
+            }
+            item.title to item.path
+        }
     override suspend fun git(sub: String, rest: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val g = app.git
         when (sub) {

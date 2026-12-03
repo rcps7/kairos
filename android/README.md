@@ -116,6 +116,9 @@ Notes specific to this project:
 | Voice (system STT / offline Vosk, TTS) | ✅ |
 | Media download (MP3/MP4) | `full` flavour only |
 
+Downloads can be saved to a folder you choose in **Media & Voice -> Download
+location** (Android's folder picker; no broad storage permission is requested).
+
 ## Security notes
 
 - Secrets (API keys, tokens, passwords) are encrypted with the Android Keystore and never

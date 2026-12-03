@@ -11,7 +11,17 @@ import java.io.File
 import java.util.UUID
 
 @Serializable
-data class MediaItem(val id: String, val path: String, val title: String, val type: String, val createdAt: Long = System.currentTimeMillis())
+data class MediaItem(
+    val id: String,
+    val path: String,
+    val title: String,
+    val type: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    /** SAF document URI when a copy was saved to the user-chosen folder. */
+    val exportedUri: String? = null,
+    val exportedName: String? = null,
+    val exportedFolder: String? = null,
+)
 
 /** JSON index of downloaded media (desktop MediaStore.add_media). */
 class MediaIndex(private val file: File) {
@@ -23,8 +33,9 @@ class MediaIndex(private val file: File) {
         val all = list(); val hit = all.find { it.id == id } ?: return false
         File(hit.path).delete(); save(all - hit); return true
     }
-    /** Drop entries whose file was deleted outside the app. */
-    @Synchronized fun prune(): List<MediaItem> = list().filter { File(it.path).exists() }.also { save(it) }
+    /** Drop entries whose files are gone. Exported copies stay listed even if the local file was removed. */
+    @Synchronized fun prune(): List<MediaItem> =
+        list().filter { File(it.path).exists() || !it.exportedUri.isNullOrBlank() }.also { save(it) }
     private fun save(items: List<MediaItem>) { file.parentFile?.mkdirs(); file.writeText(json.encodeToString(items)) }
 }
 

@@ -130,6 +130,7 @@ class UiSmokeTest {
         compose.onNodeWithTag("pc_link").performTextClearance()
 
         moreTo("tab_Media")
+        compose.onNodeWithTag("choose_media_folder").assertExists()
         compose.onNodeWithTag("media").performScrollToNode(hasTestTag("voice_vosk"))
         val before = app.settings.voiceEngine
         compose.onNodeWithTag("voice_vosk")

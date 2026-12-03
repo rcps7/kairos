@@ -1,0 +1,5 @@
+Choose where downloads are saved. Media & Voice -> Download location -> Choose
+folder: Android's folder picker grants Kairos access to that folder only, with no
+broad storage permission. Each new audio/video download is also copied there, so
+Files, Gallery and other apps can find it; the library shows the folder and Open /
+Share / Delete keep working. Existing downloads stay in app storage until deleted.
