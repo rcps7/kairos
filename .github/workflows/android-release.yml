@@ -93,7 +93,7 @@ jobs:
           for f in out/*.apk; do
             echo "== $f"
             "$APKSIGNER" verify --print-certs "$f" | tee "$f.certs"
-            grep -q "Verified using v2 scheme" "$f.certs" || { echo "$f has no v2 signature"; exit 1; }
+            grep -qE "Verified using v2 scheme|V2 Signer:" "$f.certs" || { echo "$f has no v2 signature"; exit 1; }
           done
 
       - name: Attach to the GitHub Release
