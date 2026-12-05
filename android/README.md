@@ -119,6 +119,24 @@ Notes specific to this project:
 Downloads can be saved to a folder you choose in **Media & Voice -> Download
 location** (Android's folder picker; no broad storage permission is requested).
 
+## Desktop compatibility
+
+The Android app and the desktop app are released independently. Compatibility is a
+property of the **remote protocol**, not of matching UI version numbers:
+
+- The current PC-remote client speaks protocol **v1** and is tested against the
+  desktop remote server in `kairos/remote_api.py`.
+- The Android `versionName` uses the desktop base it was branched from
+  (`0.16.7-android.1`), so the two version strings are expected to differ.
+- The pairing link, HKDF key derivation, AES-256-GCM envelope and test vector are
+  shared with the desktop tests. The desktop may be newer or older than the app as
+  long as the protocol handshake remains compatible.
+- Android-only capabilities (USB OTG serial, system/Vosk speech, SAF export) do not
+  exist on the desktop; desktop-only capabilities (Playwright browser, desktop
+  skills) remain reachable by running the task on the paired PC.
+- Opening a `kairos://pair?...` link on the phone pre-fills the PC screen but never
+  saves or tests the pairing automatically; the user must confirm **Save pairing**.
+
 ## Security notes
 
 - Secrets (API keys, tokens, passwords) are encrypted with the Android Keystore and never

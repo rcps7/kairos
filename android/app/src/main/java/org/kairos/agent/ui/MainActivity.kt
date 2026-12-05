@@ -42,43 +42,73 @@ class MainViewModel(app: android.app.Application) : AndroidViewModel(app) {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     var busy by mutableStateOf(false); private set
     var status by mutableStateOf(""); private set
+    /** A validated kairos://pair link opened from another app, waiting for the PC screen. */
+    var pendingPairLink by mutableStateOf<String?>(null); private set
 
     private var _mode by mutableStateOf(k.settings.agentMode)
     var mode: String
         get() = _mode
         set(v) { _mode = v; k.settings.agentMode = v }
 
+    /**
+     * Changes when the visible conversation is cleared. Streaming callbacks capture the epoch they
+     * started in, so a job that finishes after Clear cannot write into a new/empty list.
+     */
+    @Volatile private var chatEpoch = 0
+
     /** Every turn goes through the FIFO job queue, so the user can keep typing while one runs. */
     fun send(text: String) {
-        if (text.isBlank()) return
-        messages.add(UiMsg("user", if (mode == "chat") text else "[$mode] $text"))
+        val prompt = text.trim()
+        if (prompt.isEmpty()) return
+        val epoch = chatEpoch
+        messages.add(UiMsg("user", if (mode == "chat") prompt else "[$mode] $prompt"))
         val idx = messages.size
         messages.add(UiMsg("assistant", ""))
         val m = mode
         busy = true
         k.jobs.submit(org.kairos.agent.jobs.Job(label = "chat",
-            onProgress = { _, p -> main.post { status = p } },
+            onProgress = { _, p -> if (epoch == chatEpoch) main.post { status = p } },
             onDone = { _, r -> main.post {
-                messages[idx] = UiMsg("assistant", r as String); finish()
-                if (k.settings.speakReplies) k.speaker.speak(r)
+                if (epoch == chatEpoch) {
+                    messages[idx] = UiMsg("assistant", r as String)
+                    if (k.settings.speakReplies) k.speaker.speak(r)
+                }
             } },
-            onError = { _, e -> main.post { messages[idx] = UiMsg("error", e.message ?: e.toString()); finish() } },
+            onError = { _, e -> main.post {
+                if (epoch == chatEpoch) messages[idx] = UiMsg("error", e.message ?: e.toString())
+            } },
         ) { _, progress ->
-            k.agent.run(text, m, progress) { d ->
+            k.agent.run(prompt, m, progress) { d ->
                 // Deltas arrive on a worker thread; apply them on the main thread in order.
-                main.post { messages[idx] = messages[idx].copy(text = messages[idx].text + d) }
+                if (epoch == chatEpoch) main.post {
+                    if (epoch == chatEpoch && idx in messages.indices)
+                        messages[idx] = messages[idx].copy(text = messages[idx].text + d)
+                }
             }.text
         })
     }
-
-    private fun finish() = Unit
 
     init {
         viewModelScope.launch { k.jobs.pendingFlow.collect { n -> busy = n > 0; if (n == 0) status = "" } }
     }
 
-    fun clear() { k.store.clearMessages(); messages.clear() }
+    /** Clear the stored chat and invalidate any streaming callbacks for the old conversation. */
+    fun clear() {
+        chatEpoch++
+        k.store.clearMessages()
+        messages.clear()
+    }
     fun clearStatus() { status = "" }
+
+    /** Accept a kairos://pair deep link but leave the actual Save to the user. */
+    fun acceptPairLink(raw: String?) {
+        val link = raw?.trim().orEmpty()
+        if (link.isEmpty() || link.length > 4096) return
+        if (runCatching { org.kairos.agent.remote.PairingLink.parse(link) }.isFailure) return
+        pendingPairLink = link
+    }
+
+    fun consumePairLink() { pendingPairLink = null }
 
     var speak by mutableStateOf(k.settings.speakReplies); private set
     fun toggleSpeak() { speak = !speak; k.settings.speakReplies = speak; if (!speak) k.speaker.stop() }
@@ -102,6 +132,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent { KairosTheme { KairosRoot(vm, application as KairosApp) } }
+        vm.acceptPairLink(intent?.data?.toString())
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        vm.acceptPairLink(intent.data?.toString())
     }
 }
 
@@ -124,6 +161,9 @@ fun KairosRoot(vm: MainViewModel, app: KairosApp) {
         "Skills" to "Skills", "Git" to "Git", "Media" to "Media & Voice",
         "PC" to "PC remote", "Browser" to "Browser agent", "Serial" to "USB serial")
     var confirmClear by remember { mutableStateOf(false) }
+    LaunchedEffect(vm.pendingPairLink) {
+        if (vm.pendingPairLink != null) tab = 10
+    }
     Scaffold(
         topBar = {
             var more by remember { mutableStateOf(false) }
@@ -147,7 +187,7 @@ fun KairosRoot(vm: MainViewModel, app: KairosApp) {
                     },
                     actions = {
                         if (tab == 0) {
-                            TextButton(onClick = { confirmClear = true },
+                            TextButton(onClick = { confirmClear = true }, enabled = !vm.busy,
                                 modifier = Modifier.testTag("clear_chat")) { Text("Clear") }
                         }
                         TextButton(onClick = { more = true }, modifier = Modifier.testTag("more")) {
@@ -215,7 +255,7 @@ fun KairosRoot(vm: MainViewModel, app: KairosApp) {
                     7 -> SkillsScreen(app)
                     8 -> GitScreen(app)
                     9 -> MediaScreen(app)
-                    10 -> PcScreen(app)
+                    10 -> PcScreen(app, vm.pendingPairLink, vm::consumePairLink)
                     11 -> BrowserScreen(app)
                     else -> SerialScreen(app)
                 }
@@ -356,6 +396,7 @@ fun ChatScreen(vm: MainViewModel) {
                     Spacer(Modifier.width(4.dp))
                     Button(
                         onClick = { vm.send(input); input = "" },
+                        enabled = input.isNotBlank(),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                         modifier = Modifier.testTag("send"),
                     ) { Text("Send") }
@@ -491,11 +532,11 @@ fun ProviderScreen(vm: MainViewModel, app: KairosApp) {
             })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Button(enabled = url.isNotBlank(), onClick = {
+            Button(enabled = url.isNotBlank() && model.isNotBlank(), onClick = {
                 s.setApiUrl(pid, url); s.setModel(pid, model); app.secrets.put(SecureStore.apiKeyName(pid), key)
                 s.activeProvider = pid; saved = "Saved. Active provider: $pid"
             }, modifier = Modifier.testTag("save_provider")) { Text("Save & activate") }
-            OutlinedButton(enabled = !refreshing, onClick = {
+            OutlinedButton(enabled = !refreshing && url.isNotBlank(), onClick = {
                 s.setApiUrl(pid, url); app.secrets.put(SecureStore.apiKeyName(pid), key)
                 refreshing = true
                 vm.refreshModels(pid) { models = it; refreshing = false }
@@ -830,11 +871,16 @@ fun ConnectScreen(app: KairosApp) {
     var to by remember { mutableStateOf("") }
     var subject by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
+    var mailBusy by remember { mutableStateOf(false) }
+    val imapPortOk = imapPort.toIntOrNull()?.let { it in 1..65535 } == true
+    val smtpPortOk = smtpPort.toIntOrNull()?.let { it in 1..65535 } == true
+    val emailReady = addr.isNotBlank() && imap.isNotBlank() && smtp.isNotBlank() && imapPortOk && smtpPortOk
 
     var token by remember { mutableStateOf(app.secrets.get(SecureStore.TELEGRAM_TOKEN).orEmpty()) }
     var allowed by remember { mutableStateOf(s.telegramAllowed) }
     var tgOn by remember { mutableStateOf(s.telegramEnabled) }
     var tgStatus by remember { mutableStateOf(org.kairos.agent.telegram.TelegramService.status) }
+    val tgTokenOk = org.kairos.agent.telegram.validateTokenFormat(token)
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); tgStatus = org.kairos.agent.telegram.TelegramService.status } }
 
     fun saveEmail() {
@@ -856,31 +902,33 @@ fun ConnectScreen(app: KairosApp) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 SectionCard(title = "Email", subtitle = "IMAP / SMTP over SSL") {
-                    OutlinedTextField(addr, { addr = it }, Modifier.fillMaxWidth(),
+                    OutlinedTextField(addr, { addr = it }, Modifier.fillMaxWidth().testTag("email_addr"),
                         label = { Text("Email address") }, singleLine = true, shape = MaterialTheme.shapes.small)
-                    OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(),
+                    OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth().testTag("email_pass"),
                         label = { Text("Password / app password") }, singleLine = true,
                         visualTransformation = PasswordVisualTransformation(), shape = MaterialTheme.shapes.small)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(imap, { imap = it }, Modifier.weight(2f),
+                        OutlinedTextField(imap, { imap = it }, Modifier.weight(2f).testTag("imap_host"),
                             label = { Text("IMAP host") }, singleLine = true, shape = MaterialTheme.shapes.small)
-                        OutlinedTextField(imapPort, { imapPort = it }, Modifier.weight(1f),
+                        OutlinedTextField(imapPort, { imapPort = it }, Modifier.weight(1f).testTag("imap_port"),
                             label = { Text("Port") }, singleLine = true, shape = MaterialTheme.shapes.small)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(smtp, { smtp = it }, Modifier.weight(2f),
+                        OutlinedTextField(smtp, { smtp = it }, Modifier.weight(2f).testTag("smtp_host"),
                             label = { Text("SMTP host") }, singleLine = true, shape = MaterialTheme.shapes.small)
-                        OutlinedTextField(smtpPort, { smtpPort = it }, Modifier.weight(1f),
+                        OutlinedTextField(smtpPort, { smtpPort = it }, Modifier.weight(1f).testTag("smtp_port"),
                             label = { Text("Port") }, singleLine = true, shape = MaterialTheme.shapes.small)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { saveEmail(); mailStatus = "Saved." },
-                            modifier = Modifier.testTag("email_save")) { Text("Save") }
-                        OutlinedButton(onClick = {
-                            saveEmail(); mailStatus = "Reading inbox…"
+                        Button(enabled = emailReady && !mailBusy, onClick = {
+                            saveEmail(); mailStatus = "Saved."
+                        }, modifier = Modifier.testTag("email_save")) { Text("Save") }
+                        OutlinedButton(enabled = emailReady && !mailBusy, onClick = {
+                            saveEmail(); mailStatus = "Reading inbox…"; mailBusy = true
                             scope.launch {
                                 mailStatus = try { inbox = app.email.readMail(10); "${inbox.size} message(s)." }
                                 catch (e: Exception) { "Email error: ${e.message}" }
+                                finally { mailBusy = false }
                             }
                         }) { Text("Read inbox") }
                     }
@@ -918,11 +966,12 @@ fun ConnectScreen(app: KairosApp) {
                         label = { Text("Subject") }, singleLine = true, shape = MaterialTheme.shapes.small)
                     OutlinedTextField(body, { body = it }, Modifier.fillMaxWidth().heightIn(min = 100.dp),
                         label = { Text("Message") }, shape = MaterialTheme.shapes.small)
-                    Button(enabled = to.isNotBlank(), onClick = {
-                        saveEmail(); mailStatus = "Sending…"
+                    Button(enabled = emailReady && to.isNotBlank() && !mailBusy, onClick = {
+                        saveEmail(); mailStatus = "Sending…"; mailBusy = true
                         scope.launch {
                             mailStatus = try { app.email.sendMail(to.trim(), subject, body); body = ""; "Email sent." }
                             catch (e: Exception) { "Send error: ${e.message}" }
+                            finally { mailBusy = false }
                         }
                     }) { Text("Send email") }
                 }
@@ -937,12 +986,19 @@ fun ConnectScreen(app: KairosApp) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Switch(checked = tgOn, onCheckedChange = { on ->
-                            app.secrets.put(SecureStore.TELEGRAM_TOKEN, token.trim().ifEmpty { null })
-                            s.telegramAllowed = allowed
-                            tgOn = on; s.telegramEnabled = on
-                            if (on) org.kairos.agent.telegram.TelegramService.start(app)
-                            else org.kairos.agent.telegram.TelegramService.stop(app)
+                        // Turning off is always allowed; turning on requires a valid token.
+                        Switch(checked = tgOn, enabled = tgOn || tgTokenOk, onCheckedChange = { on ->
+                            if (on && !tgTokenOk) {
+                                tgStatus = "Enter a valid bot token before starting the bot."
+                            } else {
+                                app.secrets.put(SecureStore.TELEGRAM_TOKEN, token.trim().ifEmpty { null })
+                                s.telegramAllowed = allowed
+                                tgOn = on; s.telegramEnabled = on
+                                if (on) runCatching { org.kairos.agent.telegram.TelegramService.start(app) }
+                                    .onFailure { tgStatus = "Could not start the bot: ${it.message}" }
+                                else org.kairos.agent.telegram.TelegramService.stop(app)
+                                Unit
+                            }
                         }, modifier = Modifier.testTag("tg_switch"))
                         Spacer(Modifier.width(8.dp))
                         Text(if (tgOn) "Bot on" else "Bot off")
@@ -1197,7 +1253,7 @@ fun GitScreen(app: KairosApp) {
                 SectionCard(title = "Clone") {
                     OutlinedTextField(cloneUrl, { cloneUrl = it }, Modifier.fillMaxWidth(),
                         label = { Text("Clone https:// URL") }, singleLine = true, shape = MaterialTheme.shapes.small)
-                    OutlinedButton(enabled = cloneUrl.isNotBlank() && repo.isNotBlank(), onClick = {
+                    OutlinedButton(enabled = cloneUrl.isNotBlank() && repo.isNotBlank() && allowPull, onClick = {
                         op("Cloning") { app.git.clone(cloneUrl.trim(), repo) }
                     }) { Text("Clone into folder") }
                 }
@@ -1220,10 +1276,10 @@ fun GitScreen(app: KairosApp) {
                 }
                 SectionLabel("Sync")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(enabled = repo.isNotBlank(), onClick = { op("Pulling") { app.git.pull(repo) } }) {
+                    OutlinedButton(enabled = repo.isNotBlank() && allowPull, onClick = { op("Pulling") { app.git.pull(repo) } }) {
                         Text("Pull (ff-only)")
                     }
-                    OutlinedButton(enabled = repo.isNotBlank(), onClick = { op("Pushing") { app.git.push("origin", null, repo) } }) {
+                    OutlinedButton(enabled = repo.isNotBlank() && allowPush, onClick = { op("Pushing") { app.git.push("origin", null, repo) } }) {
                         Text("Push")
                     }
                 }
@@ -1275,14 +1331,18 @@ fun MediaScreen(app: KairosApp) {
         androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             runCatching {
+                val previous = treeUri
                 app.mediaExports.persist(uri)
                 require(app.mediaExports.canWrite(uri)) { "That folder does not allow new files." }
                 val name = app.mediaExports.folderName(uri)
                 app.settings.mediaTreeUri = uri.toString()
                 app.settings.mediaTreeName = name
                 treeUri = uri.toString(); treeName = name
+                if (previous.isNotBlank() && previous != uri.toString())
+                    runCatching { app.mediaExports.release(android.net.Uri.parse(previous)) }
                 locationMsg = "New downloads will also be saved to $name."
             }.onFailure {
+                runCatching { app.mediaExports.release(uri) }
                 locationMsg = "Kairos can't save to that folder: ${it.message}"
             }
         }
@@ -1358,9 +1418,12 @@ fun MediaScreen(app: KairosApp) {
                         }
                         if (treeUri.isNotBlank()) {
                             OutlinedButton(onClick = {
+                                val previous = treeUri
                                 app.settings.mediaTreeUri = ""
                                 app.settings.mediaTreeName = ""
                                 treeUri = ""; treeName = ""; locationMsg = "Using app storage."
+                                if (previous.isNotBlank())
+                                    runCatching { app.mediaExports.release(android.net.Uri.parse(previous)) }
                             }) { Text("Use app storage") }
                         }
                     }
@@ -1519,9 +1582,15 @@ fun MediaScreen(app: KairosApp) {
 
 /** Control a desktop Kairos over the LAN (desktop: kairos/remote_api.py). */
 @Composable
-fun PcScreen(app: KairosApp) {
+fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var link by remember { mutableStateOf(app.secrets.get(SecureStore.REMOTE_PAIRING).orEmpty()) }
+    LaunchedEffect(incomingLink) {
+        if (incomingLink != null) {
+            link = incomingLink
+            onIncomingConsumed()
+        }
+    }
     val pairing = remember(link) { runCatching { org.kairos.agent.remote.PairingLink.parse(link) }.getOrNull() }
     var status by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }

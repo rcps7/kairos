@@ -35,28 +35,66 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.10.2" }
 
-      - name: Decode release keystore
-        if: env.KAIROS_KEYSTORE_BASE64 != ''
+      - name: Require release signing secrets
         run: |
+          set -euo pipefail
+          test -n "$KAIROS_KEYSTORE_BASE64" || { echo "KAIROS_KEYSTORE_BASE64 is not set"; exit 1; }
+          test -n "$KAIROS_KEYSTORE_PASSWORD" || { echo "KAIROS_KEYSTORE_PASSWORD is not set"; exit 1; }
+          test -n "$KAIROS_KEY_ALIAS" || { echo "KAIROS_KEY_ALIAS is not set"; exit 1; }
+          test -n "$KAIROS_KEY_PASSWORD" || { echo "KAIROS_KEY_PASSWORD is not set"; exit 1; }
+
+      - name: Decode release keystore
+        run: |
+          set -euo pipefail
           echo "$KAIROS_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/kairos-release.p12"
+          test -s "$RUNNER_TEMP/kairos-release.p12"
           echo "KAIROS_KEYSTORE=$RUNNER_TEMP/kairos-release.p12" >> "$GITHUB_ENV"
           echo "Keystore decoded ($(stat -c%s "$RUNNER_TEMP/kairos-release.p12") bytes)."
+
+      - name: Verify tag matches the Gradle version
+        run: |
+          set -euo pipefail
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION=$(sed -n 's/^[[:space:]]*versionName = "\(.*\)"/\1/p' app/build.gradle.kts | head -1)
+          CODE=$(sed -n 's/^[[:space:]]*versionCode = \(.*\)/\1/p' app/build.gradle.kts | head -1)
+          test -n "$VERSION" && test -n "$CODE"
+          if [[ "$TAG" == v* ]]; then
+            test "$TAG" = "v$VERSION" || { echo "Tag $TAG does not match versionName $VERSION"; exit 1; }
+          fi
+          echo "Building $VERSION (versionCode $CODE) for $TAG"
 
       - name: Build release APKs
         run: gradle --no-daemon assembleFdroidRelease assembleFullRelease
 
       - name: Collect APKs and checksums
         run: |
-          mkdir -p out
-          cp app/build/outputs/apk/fdroid/release/*.apk out/ 2>/dev/null || true
-          cp app/build/outputs/apk/full/release/*.apk out/ 2>/dev/null || true
-          cd out && sha256sum *.apk > SHA256SUMS.txt 2>/dev/null || true
-          ls -l
+          set -euo pipefail
+          rm -rf out && mkdir -p out
+          cp app/build/outputs/apk/fdroid/release/app-fdroid-release.apk out/
+          cp app/build/outputs/apk/full/release/app-full-release.apk out/
+          test -s out/app-fdroid-release.apk
+          test -s out/app-full-release.apk
+          (cd out && sha256sum app-fdroid-release.apk app-full-release.apk > SHA256SUMS.txt)
+          test "$(wc -l < out/SHA256SUMS.txt)" -eq 2
+          ls -l out
+
+      - name: Prove the fdroid APK has no media engine payloads
+        run: |
+          set -euo pipefail
+          if unzip -Z1 out/app-fdroid-release.apk | grep -Ei '(^|/)(yt-dlp|youtube-dl|python|ffmpeg)([^/]*)$'; then
+            echo "The fdroid APK unexpectedly contains a media-engine payload"; exit 1
+          fi
 
       - name: Verify APK signatures
         run: |
+          set -euo pipefail
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
-          for f in out/*.apk; do echo "== $f"; "$APKSIGNER" verify --print-certs "$f" | head -4 || true; done
+          test -x "$APKSIGNER"
+          for f in out/*.apk; do
+            echo "== $f"
+            "$APKSIGNER" verify --print-certs "$f" | tee "$f.certs"
+            grep -q "Verified using v2 scheme" "$f.certs" || { echo "$f has no v2 signature"; exit 1; }
+          done
 
       - name: Attach to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
@@ -65,9 +103,10 @@ jobs:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           name: Kairos for Android ${{ github.event.inputs.tag || github.ref_name }}
           files: |
-            android/out/*.apk
+            android/out/app-fdroid-release.apk
+            android/out/app-full-release.apk
             android/out/SHA256SUMS.txt
-          fail_on_unmatched_files: false
+          fail_on_unmatched_files: true
           overwrite_files: true
 
       - uses: actions/upload-artifact@v4

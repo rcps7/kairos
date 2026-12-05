@@ -71,18 +71,22 @@ class DeviceTest {
     @Test fun connectScreenSavesSettings() {
         compose.onNodeWithTag("more").performClick(); compose.onNodeWithTag("tab_Connect").performClick()
         compose.onNodeWithTag("connect").assertIsDisplayed()
+        compose.onNodeWithTag("connect").performScrollToNode(hasTestTag("email_addr"))
+        compose.onNodeWithTag("email_addr").performTextClearance()
+        compose.onNodeWithTag("email_addr").performTextInput("kairos@example.com")
+        compose.onNodeWithTag("imap_host").performTextClearance()
+        compose.onNodeWithTag("imap_host").performTextInput("imap.example.com")
+        compose.onNodeWithTag("smtp_host").performTextClearance()
+        compose.onNodeWithTag("smtp_host").performTextInput("smtp.example.com")
+        compose.onNodeWithTag("connect").performScrollToNode(hasTestTag("email_save"))
         compose.onNodeWithTag("email_save").performClick()
         compose.onNodeWithTag("mail_status").assertTextContains("Saved.")
         compose.onNodeWithTag("connect").performScrollToNode(hasTestTag("tg_token"))
         compose.onNodeWithTag("tg_token").performTextInput("not-a-token")
         compose.onNodeWithTag("connect").performScrollToNode(hasTestTag("tg_switch"))
-        compose.onNodeWithTag("tg_switch")
-            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-        compose.waitUntil(5000) {
-            org.kairos.agent.telegram.TelegramService.status.contains("format looks wrong")
-        }
-        compose.onNodeWithTag("tg_switch")
-            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) // turn back off
+        // Invalid token: the switch must not start a bot.
+        compose.onNodeWithTag("tg_switch").assertIsNotEnabled()
+        compose.onNodeWithText("Token format looks wrong", substring = true).assertExists()
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as KairosApp
         assertFalse(app.settings.telegramEnabled)
         app.secrets.put(SecureStore.TELEGRAM_TOKEN, null)

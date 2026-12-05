@@ -1,5 +1,10 @@
 # KAIROS for Android — Feature Feasibility Matrix
 
+> **Status note:** this document is the product/feasibility target, not a guarantee that every
+> row is already shipped in the Android app. The current shipped feature set is tracked in
+> [`README.md`](README.md) and [`CHANGELOG.md`](CHANGELOG.md). Items marked “Ported” here still
+> need a code-path and test audit before they are advertised as available.
+
 Source audited: `rcps7/kairos` tag **v0.16.5** (commit `63891e4`), 84 Python modules, ~22.7k lines.
 Target: native **Kotlin / Jetpack Compose** app, **minSdk 29 (Android 10)**, fully FOSS (F-Droid compatible), GPLv3.
 

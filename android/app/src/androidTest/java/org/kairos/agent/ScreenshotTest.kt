@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -128,7 +129,13 @@ class ScreenshotTest {
         }
         moreTab("tab_Serial"); shot("serial")
         moreTab("tab_PC"); shot("pc")
-        val files = dir.listFiles()?.filter { it.extension == "png" } ?: emptyList()
-        assertTrue("no screenshots captured", files.isNotEmpty())
+        val files = dir.listFiles()?.filter { it.extension == "png" }?.sortedBy { it.name } ?: emptyList()
+        assertEquals("expected the eight F-Droid screenshots: ${files.map { it.name }}", 8, files.size)
+        assertEquals(
+            listOf("01_chat.png", "02_provider.png", "03_characters.png", "04_library.png",
+                "05_plans.png", "06_browser.png", "07_serial.png", "08_pc.png"),
+            files.map { it.name },
+        )
+        assertTrue("screenshots are empty", files.all { it.length() > 0 })
     }
 }

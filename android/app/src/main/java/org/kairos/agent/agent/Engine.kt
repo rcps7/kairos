@@ -90,8 +90,11 @@ class Engine(
                 if (memory.remember(t.removePrefix("/remember ").trim())) "Saved to memory." else "Already in memory."
             }
             t.startsWith("/recall ") -> {
-                val hits = memory.recall(t.removePrefix("/recall ").trim(), 8)
-                if (hits.isEmpty()) "No matching memories." else hits.joinToString("\n") { "• $it" }
+                if (!characters.can("memory")) "The active character does not have the memory capability."
+                else {
+                    val hits = memory.recall(t.removePrefix("/recall ").trim(), 8)
+                    if (hits.isEmpty()) "No matching memories." else hits.joinToString("\n") { "• $it" }
+                }
             }
             t == "/whoami" -> characters.active().let { "Active character: ${it.name}" }
             t == "/help" -> "Commands: /remember <text>, /recall <query>, /search <query>, /learn <url>, /scrape <url>, /whoami"

@@ -22,10 +22,17 @@
         android:theme="@style/Theme.Kairos"
         android:networkSecurityConfig="@xml/network_security_config">
         <activity android:name=".ui.MainActivity" android:exported="true"
-            android:windowSoftInputMode="adjustResize">
+            android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Pairing links are only prefilled for confirmation; they are never auto-saved. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="kairos" android:host="pair" />
             </intent-filter>
         </activity>
         <service android:name=".KairosJobService" android:exported="false"

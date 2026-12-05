@@ -97,10 +97,19 @@ class Agent(
     suspend fun run(prompt: String, mode: String, progress: ((String) -> Unit)? = null, onDelta: ((String) -> Unit)? = null): AgentResult {
         val m = mode.lowercase().takeIf { it in setOf("chat", "plan", "execute") } ?: "chat"
         if (m == "chat") return AgentResult("chat", engine.chat(prompt, onDelta))
+
+        // Plan/Execute turns are part of the conversation too, so persist both sides just like
+        // Engine.chat does. Otherwise the turn vanishes from Chat after a restart while its plan
+        // remains in the Plans tab.
+        memory.append("user", "[$m] $prompt")
         val steps = decompose(prompt)
         val planId = plans.create(prompt, steps)
         progress?.invoke("Plan created: ${steps.size} step(s).")
-        if (m == "plan") return AgentResult("plan", formatPlan(steps) + "\n\n(plan id: $planId)", planId, steps)
+        if (m == "plan") {
+            val text = formatPlan(steps) + "\n\n(plan id: $planId)"
+            memory.append("assistant", text)
+            return AgentResult("plan", text, planId, steps)
+        }
 
         val plan = plans.get(planId)!!
         val results = mutableListOf<String>()
@@ -117,7 +126,9 @@ class Agent(
         plans.setStatus(planId, "done")
         val final = results.joinToString("\n\n")
         runCatching { memory.remember("[Task] $prompt\n${final.take(3000)}") }
-        return AgentResult("execute", "Executed plan ($planId):\n\n$final", planId, steps)
+        val text = "Executed plan ($planId):\n\n$final"
+        memory.append("assistant", text)
+        return AgentResult("execute", text, planId, steps)
     }
 
     private suspend fun executeStep(goal: String, step: String, prior: List<String>): String {

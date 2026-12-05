@@ -1,5 +1,18 @@
 # KAIROS for Android — Changelog
 
+## Unreleased
+
+- Chat is now safe to clear while a reply is streaming; stale callbacks cannot overwrite a new
+  conversation, and Clear is disabled while a turn is running.
+- Plan and Execute turns are saved in chat history, so they remain visible after a restart.
+- The composer, provider actions, email actions, Telegram switch, Git pull/push and SAF folder
+  controls now disable or validate until their inputs are usable.
+- Persisted Storage Access Framework grants are released when the user switches back to app
+  storage or picks a different folder.
+- The release workflow now fails on missing APKs, unsigned APKs, a tag/version mismatch, or
+  media-engine payloads in the `fdroid` build.
+- The screenshot test now requires all eight F-Droid screenshots.
+
 ## 0.16.7-android.1 (versionCode 3)
 
 - Choose where downloaded media is saved: **Media & Voice -> Download location ->
@@ -40,7 +53,8 @@ First Android release.
 - Git workflows with JGit (init, clone, commit, log, branches, remotes, pull, push).
 - Email (IMAP/SMTP) and a Telegram bot with an allowlist and a kill switch.
 - Sandboxed JavaScript skills (Mozilla Rhino).
-- PC remote control: pair by QR, encrypted (AES-256-GCM) chat and jobs on a desktop Kairos.
+- PC remote control: pair by pasting a `kairos://pair` link, encrypted (AES-256-GCM) chat and
+  jobs on a desktop Kairos.
 - Browser Agent (in-app WebView): browse, read, fill forms, click, JavaScript and a
   human-in-the-loop CAPTCHA hand-off. No automated CAPTCHA solving.
 - USB OTG serial (CDC-ACM, CP210x, CH34x, FTDI) for ESP32, Arduino and Pico boards.

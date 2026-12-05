@@ -83,6 +83,19 @@ class RemoteError(msg: String) : Exception(msg)
 data class RemoteJob(val id: String, val prompt: String, val mode: String, val status: String,
                      val progress: String = "", val result: String? = null, val error: String? = null)
 
+/** Desktop identity and negotiated capabilities (new fields are optional for old servers). */
+data class RemoteStatus(
+    val name: String,
+    val version: String,
+    val character: String?,
+    val busy: Int,
+    val protocol: Int? = null,
+    val features: Set<String> = emptySet(),
+) {
+    fun display(): String = "$name · Kairos $version" + (character?.let { " · $it" } ?: "") +
+        (protocol?.let { " · protocol $it" } ?: "")
+}
+
 /** Talks to a paired PC. Calls are blocking; run them off the main thread. */
 class RemoteClient(
     private val pairing: Pairing,
@@ -122,11 +135,24 @@ class RemoteClient(
         }
     }
 
-    fun ping(): String {
+    fun status(): RemoteStatus {
         val o = call("ping").jsonObject
-        val ch = o["character"]?.jsonPrimitive?.contentOrNull
-        return "${o["name"]?.jsonPrimitive?.content} · Kairos ${o["version"]?.jsonPrimitive?.content}" + (ch?.let { " · $it" } ?: "")
+        val protocol = when (val p = o["protocol"]) {
+            is JsonObject -> p["max"]?.jsonPrimitive?.intOrNull ?: p["min"]?.jsonPrimitive?.intOrNull
+            else -> p?.jsonPrimitive?.intOrNull
+        }
+        val features = (o["features"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }?.toSet().orEmpty()
+        return RemoteStatus(
+            name = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            version = o["version"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            character = o["character"]?.jsonPrimitive?.contentOrNull,
+            busy = o["busy"]?.jsonPrimitive?.intOrNull ?: 0,
+            protocol = protocol,
+            features = features,
+        )
     }
+
+    fun ping(): String = status().display()
 
     fun chat(prompt: String): String = call("chat", buildJsonObject { put("prompt", prompt) }).jsonPrimitive.content
 

@@ -105,7 +105,8 @@ class MediaTest {
         assertEquals("content://tree/doc", pruned[0].exportedUri)
         // Index files written by older versions (without the export fields) still load.
         val old = File(d, "old.json")
-        old.writeText("""[{"id":"1","path":"${d}/nope","title":"T","type":"video","createdAt":1}]""")
+        // JSON needs forward slashes on Windows; a raw backslash makes the fixture invalid.
+        old.writeText("""[{"id":"1","path":"${File(d, "nope").invariantSeparatorsPath}","title":"T","type":"video","createdAt":1}]""")
         val oldItems = MediaIndex(old).list()
         assertEquals(1, oldItems.size)
         assertNull(oldItems[0].exportedUri)

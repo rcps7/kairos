@@ -72,11 +72,14 @@ class PlansTest {
     }
 
     @Test fun planModeCreatesDurablePlanWithoutExecuting() = runTest {
-        val st = InMemoryPlanStore()
-        val r = agent(mutableListOf("[\"design\", \"assemble\"]"), st).run("Build a robot", "plan")
+        val st = InMemoryPlanStore(); val mem = FakeMemory()
+        val r = agent(mutableListOf("[\"design\", \"assemble\"]"), st, mem).run("Build a robot", "plan")
         assertEquals("plan", r.mode)
         assertTrue(r.text.startsWith("Plan:\n  1. design\n  2. assemble"))
         assertEquals(listOf("todo", "todo"), st.get(r.planId!!)!!.steps.map { it.status })
+        // Plan turns are visible in chat history after a restart.
+        assertEquals("[plan] Build a robot", mem.log.first().content)
+        assertEquals("assistant", mem.log.last().role)
     }
 
     @Test fun executeModeRunsEveryStepAndRecordsResults() = runTest {

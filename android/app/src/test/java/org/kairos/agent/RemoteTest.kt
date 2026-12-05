@@ -49,7 +49,11 @@ class RemoteTest {
                     RemoteCrypto.reqAad(env["ts"]!!.jsonPrimitive.long)))).jsonObject
                 val args = req["args"]!!.jsonObject
                 val result: JsonObject = when (req["op"]!!.jsonPrimitive.content) {
-                    "ping" -> buildJsonObject { put("ok", true); putJsonObject("result") { put("name", "PC"); put("version", "0.16.5"); put("character", "General") } }
+                    "ping" -> buildJsonObject { put("ok", true); putJsonObject("result") {
+                        put("name", "PC"); put("version", "0.16.5"); put("character", "General"); put("busy", 0)
+                        putJsonObject("protocol") { put("min", 1); put("max", 2) }
+                        putJsonArray("features") { add("jobs"); add("plans") }
+                    } }
                     "chat" -> buildJsonObject { put("ok", true); put("result", "echo: " + args["prompt"]!!.jsonPrimitive.content) }
                     "submit" -> { jobs["job-1"] = 0; buildJsonObject { put("ok", true); putJsonObject("result") { put("id", "job-1") } } }
                     "job" -> { val k = jobs.merge("job-1", 1, Int::plus)!!
@@ -69,7 +73,8 @@ class RemoteTest {
         val s = fakeServer()
         try {
             val c = RemoteClient(Pairing(s.hostName, s.port, secret, "PC"))
-            assertEquals("PC · Kairos 0.16.5 · General", c.ping())
+            assertEquals("PC · Kairos 0.16.5 · General · protocol 2", c.ping())
+            assertEquals(setOf("jobs", "plans"), c.status().features)
             assertEquals("echo: hi", c.chat("hi"))
             val updates = mutableListOf<String>()
             val j = c.runJob("x", "execute", pollMs = 1) { updates += it.status }
@@ -94,7 +99,9 @@ class RemoteTest {
             val line = proc.inputStream.bufferedReader().readLine()
             assertTrue("server output: $line", line?.contains("test server") == true)
             val c = RemoteClient(Pairing("127.0.0.1", port, secret, "PC"))
-            assertTrue(c.ping().contains("0.16.5"))
+            // Do not pin the desktop app version here: the compatibility contract is the protocol,
+            // and the PC line releases independently of the Android app.
+            assertTrue(c.ping().contains("Kairos"))
             assertEquals("echo: hello", c.chat("hello"))
             val j = c.runJob("build the report", "execute", pollMs = 100)
             assertEquals("done", j.status)

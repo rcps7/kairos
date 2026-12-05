@@ -52,6 +52,16 @@ class MediaExporter(private val context: Context) {
         )
     }
 
+    /** Drop the long-lived SAF grant when the user goes back to app-only storage. */
+    fun release(treeUri: Uri) {
+        runCatching {
+            resolver.releasePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }
+    }
+
     /** True when the picked folder allows creating files (e.g. not a read-only provider). */
     fun canWrite(treeUri: Uri): Boolean = runCatching {
         val doc = DocumentsContract.buildDocumentUriUsingTree(
