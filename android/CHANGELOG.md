@@ -5,6 +5,10 @@
 - Chat is now safe to clear while a reply is streaming; stale callbacks cannot overwrite a new
   conversation, and Clear is disabled while a turn is running.
 - Plan and Execute turns are saved in chat history, so they remain visible after a restart.
+- Chat can now run on **this phone** or on the **paired PC**. Remote Plan/Execute jobs show
+  their progress in the chat status line; a missing pairing is reported clearly.
+- PC remote shows progress on job cards, reports the negotiated protocol in the connection test,
+  and can request cancellation of a running job (the desktop may finish the current step first).
 - The composer, provider actions, email actions, Telegram switch, Git pull/push and SAF folder
   controls now disable or validate until their inputs are usable.
 - Persisted Storage Access Framework grants are released when the user switches back to app

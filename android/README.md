@@ -136,6 +136,10 @@ property of the **remote protocol**, not of matching UI version numbers:
   skills) remain reachable by running the task on the paired PC.
 - Opening a `kairos://pair?...` link on the phone pre-fills the PC screen but never
   saves or tests the pairing automatically; the user must confirm **Save pairing**.
+- In Chat, **Run on -> Paired PC** delegates the turn to the desktop. Chat returns the
+  final answer; Plan/Execute polls the desktop job and shows its progress.
+- The PC remote screen shows job progress and offers best-effort **Cancel job** when the
+  desktop advertises cancellation.
 
 ## Security notes
 

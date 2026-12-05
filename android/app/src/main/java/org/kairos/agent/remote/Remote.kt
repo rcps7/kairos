@@ -165,14 +165,19 @@ class RemoteClient(
 
     fun kill(): String = call("kill", buildJsonObject { put("confirm", true) }).jsonPrimitive.content
 
+    /** Best-effort cancellation; servers that do not implement it return an error. */
+    fun cancel(id: String): String =
+        call("cancel", buildJsonObject { put("id", id) }).let { it.jsonPrimitive.contentOrNull ?: it.toString() }
+
     /** Submit and poll until the job finishes (or [timeoutMs]). */
     fun runJob(prompt: String, mode: String? = null, timeoutMs: Long = 10 * 60_000, pollMs: Long = 1000,
-               onUpdate: (RemoteJob) -> Unit = {}): RemoteJob {
+               onSubmitted: (String) -> Unit = {}, onUpdate: (RemoteJob) -> Unit = {}): RemoteJob {
         val id = submit(prompt, mode)
+        onSubmitted(id)
         val end = System.currentTimeMillis() + timeoutMs
         while (true) {
             val j = job(id); onUpdate(j)
-            if (j.status == "done" || j.status == "error") return j
+            if (j.status in TERMINAL_JOB_STATES) return j
             if (System.currentTimeMillis() > end) throw RemoteError("Timed out waiting for job $id")
             Thread.sleep(pollMs)
         }
@@ -182,4 +187,8 @@ class RemoteClient(
         o["id"]?.jsonPrimitive?.content.orEmpty(), o["prompt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
         o["mode"]?.jsonPrimitive?.contentOrNull.orEmpty(), o["status"]?.jsonPrimitive?.contentOrNull.orEmpty(),
         o["progress"]?.jsonPrimitive?.contentOrNull.orEmpty(), o["result"]?.jsonPrimitive?.contentOrNull, o["error"]?.jsonPrimitive?.contentOrNull)
+
+    companion object {
+        val TERMINAL_JOB_STATES = setOf("done", "error", "cancelled", "canceled")
+    }
 }

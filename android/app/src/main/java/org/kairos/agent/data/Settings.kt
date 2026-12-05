@@ -30,6 +30,11 @@ class Settings(context: Context) {
         get() = p.getString("active_character", "general")!!
         set(v) = p.edit().putString("active_character", v).apply()
 
+    /** "local" runs the on-device engine; "pc" delegates the turn to the paired desktop. */
+    var chatTarget: String
+        get() = p.getString("chat_target", "local")!!
+        set(v) = p.edit().putString("chat_target", if (v == "pc") "pc" else "local").apply()
+
     // ---- Agent mode (desktop config agent.mode) ----
     var agentMode: String
         get() = p.getString("agent_mode", "chat")!!

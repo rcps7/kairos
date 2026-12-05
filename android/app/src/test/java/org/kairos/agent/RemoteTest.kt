@@ -60,6 +60,7 @@ class RemoteTest {
                         buildJsonObject { put("ok", true); putJsonObject("result") { put("id", "job-1"); put("prompt", "x"); put("mode", "execute")
                             put("status", if (k >= 2) "done" else "running"); put("progress", "step"); put("result", "finished") } } }
                     "jobs" -> buildJsonObject { put("ok", true); putJsonArray("result") { addJsonObject { put("id", "job-1"); put("status", "done") } } }
+                    "cancel" -> buildJsonObject { put("ok", true); put("result", "Cancellation requested.") }
                     else -> buildJsonObject { put("ok", false); put("error", "unknown op") }
                 }
                 val (rn, rc) = RemoteCrypto.seal(key, result.toString().toByteArray(), RemoteCrypto.respAad(n))
@@ -77,9 +78,10 @@ class RemoteTest {
             assertEquals(setOf("jobs", "plans"), c.status().features)
             assertEquals("echo: hi", c.chat("hi"))
             val updates = mutableListOf<String>()
-            val j = c.runJob("x", "execute", pollMs = 1) { updates += it.status }
+            val j = c.runJob("x", "execute", pollMs = 1, onUpdate = { updates += it.status })
             assertEquals("done", j.status); assertEquals("finished", j.result); assertEquals(listOf("running", "done"), updates)
             assertEquals(1, c.jobs().size)
+            assertEquals("Cancellation requested.", c.cancel("job-1"))
             assertEquals("unknown op", assertThrows(RemoteError::class.java) { c.call("bogus") }.message)
             val wrong = RemoteClient(Pairing(s.hostName, s.port, RemoteCrypto.b64e(ByteArray(32) { 9 }), "PC"))
             assertTrue(assertThrows(RemoteError::class.java) { wrong.ping() }.message!!.contains("rejected"))

@@ -50,6 +50,14 @@ class MainViewModel(app: android.app.Application) : AndroidViewModel(app) {
         get() = _mode
         set(v) { _mode = v; k.settings.agentMode = v }
 
+    private var _target by mutableStateOf(k.settings.chatTarget)
+    var target: String
+        get() = _target
+        set(v) {
+            _target = if (v == "pc") "pc" else "local"
+            k.settings.chatTarget = _target
+        }
+
     /**
      * Changes when the visible conversation is cleared. Streaming callbacks capture the epoch they
      * started in, so a job that finishes after Clear cannot write into a new/empty list.
@@ -61,12 +69,14 @@ class MainViewModel(app: android.app.Application) : AndroidViewModel(app) {
         val prompt = text.trim()
         if (prompt.isEmpty()) return
         val epoch = chatEpoch
-        messages.add(UiMsg("user", if (mode == "chat") prompt else "[$mode] $prompt"))
+        val m = mode
+        val usePc = target == "pc"
+        val shown = if (m == "chat") prompt else "[$m] $prompt"
+        messages.add(UiMsg("user", shown))
         val idx = messages.size
         messages.add(UiMsg("assistant", ""))
-        val m = mode
         busy = true
-        k.jobs.submit(org.kairos.agent.jobs.Job(label = "chat",
+        k.jobs.submit(org.kairos.agent.jobs.Job(label = if (usePc) "pc-chat" else "chat",
             onProgress = { _, p -> if (epoch == chatEpoch) main.post { status = p } },
             onDone = { _, r -> main.post {
                 if (epoch == chatEpoch) {
@@ -78,13 +88,34 @@ class MainViewModel(app: android.app.Application) : AndroidViewModel(app) {
                 if (epoch == chatEpoch) messages[idx] = UiMsg("error", e.message ?: e.toString())
             } },
         ) { _, progress ->
-            k.agent.run(prompt, m, progress) { d ->
-                // Deltas arrive on a worker thread; apply them on the main thread in order.
-                if (epoch == chatEpoch) main.post {
-                    if (epoch == chatEpoch && idx in messages.indices)
-                        messages[idx] = messages[idx].copy(text = messages[idx].text + d)
+            if (usePc) {
+                val pc = k.remote() ?: throw IllegalStateException(
+                    "No PC is paired. Open PC remote, pair a desktop, then try again.")
+                k.store.addMessage("user", shown)
+                if (m == "chat") {
+                    progress("Running on the paired PC…")
+                    val answer = pc.chat(prompt).ifBlank { "(no reply)" }
+                    k.store.addMessage("assistant", answer)
+                    answer
+                } else {
+                    val job = pc.runJob(prompt, m, onUpdate = { u ->
+                        progress(u.progress.ifBlank { "PC job ${u.id}: ${u.status}" })
+                    })
+                    if (job.status != "done") throw IllegalStateException(
+                        job.error ?: "PC job ${job.id} ended with status '${job.status}'.")
+                    val answer = job.result.orEmpty().ifBlank { "(no reply)" }
+                    k.store.addMessage("assistant", answer)
+                    answer
                 }
-            }.text
+            } else {
+                k.agent.run(prompt, m, progress) { d ->
+                    // Deltas arrive on a worker thread; apply them on the main thread in order.
+                    if (epoch == chatEpoch) main.post {
+                        if (epoch == chatEpoch && idx in messages.indices)
+                            messages[idx] = messages[idx].copy(text = messages[idx].text + d)
+                    }
+                }.text
+            }
         })
     }
 
@@ -402,6 +433,24 @@ fun ChatScreen(vm: MainViewModel) {
                     ) { Text("Send") }
                 }
                 Spacer(Modifier.height(4.dp))
+                val pcPaired = app.remote() != null
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("Run on", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(androidx.compose.ui.Alignment.CenterVertically))
+                    FilterChip(selected = vm.target == "local", onClick = { vm.target = "local" },
+                        label = { Text("This phone") }, modifier = Modifier.testTag("target_local"))
+                    FilterChip(
+                        selected = vm.target == "pc",
+                        enabled = pcPaired,
+                        onClick = { vm.target = "pc" },
+                        label = { Text(if (pcPaired) "Paired PC" else "PC (not paired)") },
+                        modifier = Modifier.testTag("target_pc"),
+                    )
+                }
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1598,6 +1647,7 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
     var output by remember { mutableStateOf("") }
     var jobs by remember { mutableStateOf<List<org.kairos.agent.remote.RemoteJob>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
+    var activeJobId by remember { mutableStateOf<String?>(null) }
     var confirmKill by remember { mutableStateOf(false) }
 
     // Prefer the pasted link so 'Test'/'Run' work before saving; fall back to the saved pairing.
@@ -1631,7 +1681,8 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
                 OutlinedTextField(link, { link = it.trim() }, Modifier.fillMaxWidth().testTag("pc_link"),
                     label = { Text("Pairing link") }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(), shape = MaterialTheme.shapes.small)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Button(enabled = pairing != null, onClick = {
                         app.secrets.put(SecureStore.REMOTE_PAIRING, link)
@@ -1690,13 +1741,16 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
                     Button(enabled = !busy && prompt.isNotBlank(), onClick = {
                         val p = prompt
                         io("Running on PC…") { c ->
-                            val j = c.runJob(p, mode) { u ->
-                                scope.launch { status = "PC job ${u.id}: ${u.status} ${u.progress}".trim() }
-                            }
+                            val j = c.runJob(p, mode,
+                                onSubmitted = { id -> scope.launch { activeJobId = id } },
+                                onUpdate = { u ->
+                                    scope.launch { status = "PC job ${u.id}: ${u.status} ${u.progress}".trim() }
+                                })
                             val js = c.jobs()
                             scope.launch {
                                 output = j.result ?: "Error: ${j.error}"
                                 status = "PC job ${j.id}: ${j.status}"; jobs = js
+                                activeJobId = null
                             }
                         }
                     }, modifier = Modifier.testTag("pc_run")) { Text("Run on PC") }
@@ -1705,6 +1759,17 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
                             val js = c.jobs(); scope.launch { jobs = js; status = "${js.size} jobs" }
                         }
                     }) { Text("Jobs") }
+                    OutlinedButton(enabled = busy && activeJobId != null, onClick = {
+                        val id = activeJobId ?: return@OutlinedButton
+                        val c = client() ?: return@OutlinedButton
+                        app.mediaScope.launch {
+                            val r = runCatching { c.cancel(id) }
+                            scope.launch {
+                                status = r.fold({ "Cancellation requested: $it" },
+                                    { "Cancel failed: ${it.message}" })
+                            }
+                        }
+                    }, modifier = Modifier.testTag("pc_cancel")) { Text("Cancel job") }
                     OutlinedButton(enabled = !busy, onClick = { confirmKill = true }) { Text("Kill PC") }
                 }
                 if (output.isNotEmpty()) {
@@ -1740,6 +1805,11 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
                     }
                     Text(j.prompt.take(120), style = MaterialTheme.typography.bodySmall,
                         maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    if (j.progress.isNotBlank()) {
+                        Text(j.progress.take(160), style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
