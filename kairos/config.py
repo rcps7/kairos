@@ -128,6 +128,13 @@ DEFAULT_CONFIG = {
         "enabled": False,
         "host": "0.0.0.0",
         "port": 8766,
+        "allow_chat": True,
+        "allow_plan": True,
+        "allow_execute": True,
+        "allow_kill": True,
+        "allow_media_transfer": True,
+        "device_name": "",
+        "last_seen": None,
         "secret": None
     },
     "browser": {

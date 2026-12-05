@@ -339,6 +339,11 @@ class KairosGUI(QMainWindow):
         self.pending_timer.start(6000)
         QTimer.singleShot(2500, self._check_pending_knowledge)
 
+        self.mobile_timer = QTimer(self)
+        self.mobile_timer.timeout.connect(self.refresh_mobile_status)
+        self.mobile_timer.start(5000)
+        QTimer.singleShot(1200, self.refresh_mobile_status)
+
         # Check for updates (at most once per day).
         QTimer.singleShot(1500, self.maybe_auto_check_updates)
         # Refresh the provider's model list in the background (best effort).
@@ -377,6 +382,8 @@ class KairosGUI(QMainWindow):
         edit_menu.addSeparator()
         self._git_action = edit_menu.addAction("Git & Version Control\u2026", self.open_git_dialog)
         self._webhook_action = edit_menu.addAction("Webhook\u2026", self.open_webhook_dialog)
+        self._mobile_action = edit_menu.addAction("Mobile & Remote\u2026",
+                                                  self.open_mobile_remote_dialog)
 
         tools_menu = menubar.addMenu("&Tools")
         tools_menu.addAction("Predictive Engine", self.open_predict_dialog)
@@ -1114,7 +1121,16 @@ class KairosGUI(QMainWindow):
     # ------------------------------------------------------------------
     def _build_status_bar(self):
         self.statusBar().showMessage("Ready")
+        self.mobile_btn = QPushButton("Mobile: off")
+        self.mobile_btn.setFlat(True)
+        self.mobile_btn.setCursor(Qt.PointingHandCursor)
+        self.mobile_btn.setStyleSheet(
+            f"QPushButton {{ color: {TEXT_GREY}; border: none; padding: 0 8px; }}"
+            f"QPushButton:hover {{ color: {GREEN}; }}")
+        self.mobile_btn.clicked.connect(self.open_mobile_remote_dialog)
+        self.statusBar().addPermanentWidget(self.mobile_btn)
         self.refresh_status_bar()
+        self.refresh_mobile_status()
 
     def refresh_status_bar(self):
         try:
@@ -1131,6 +1147,42 @@ class KairosGUI(QMainWindow):
             self.character_label.setText(f"Character: {char_name}")
         except Exception:
             pass
+
+    def refresh_mobile_status(self):
+        """Update the Mobile status indicator without exposing the secret."""
+        try:
+            mgr = getattr(self.engine, "remote_manager", None)
+            if mgr is None:
+                text, colour = "Mobile: off", TEXT_GREY
+                tip = "Remote manager unavailable"
+            else:
+                st = mgr.status()
+                if st.get("running") and st.get("secret_configured"):
+                    text, colour = "Mobile: paired", GREEN
+                elif st.get("error"):
+                    text, colour = "Mobile: error", RED
+                else:
+                    text, colour = "Mobile: off", TEXT_GREY
+                tip = (f"{st.get('reachable_host')}:{st.get('port')}"
+                       f" · key {st.get('kid') or '-'}"
+                       f" · queue {st.get('queue_depth', 0)}")
+                if st.get("error"):
+                    tip += f"\n{st['error']}"
+            self.mobile_btn.setText(text)
+            self.mobile_btn.setStyleSheet(
+                f"QPushButton {{ color: {colour}; border: none; padding: 0 8px; }}"
+                f"QPushButton:hover {{ color: {GREEN}; }}")
+            self.mobile_btn.setToolTip(tip)
+        except Exception:
+            pass
+
+    def open_mobile_remote_dialog(self):
+        try:
+            dlg = MobileRemoteDialog(self.engine, self)
+            dlg.exec()
+        except Exception as e:
+            QMessageBox.warning(self, "Mobile & Remote", str(e))
+        self.refresh_mobile_status()
 
     def _apply_character_capabilities(self):
         """Enable/disable available tools to match the active character."""

@@ -28,13 +28,14 @@ Licensed under the **GNU General Public License v3.0 (GPLv3)**. **Developed by R
 14. [Peripheral Control (Serial USB)](#peripheral-control-serial-usb)
 15. [Watchdog & Kill Switch](#watchdog--kill-switch)
 16. [Self-Improvement & Learning](#self-improvement--learning)
-17. [Configuration File](#configuration-file)
-18. [Project Structure](#project-structure)
-19. [Creating a Distributable ZIP](#creating-a-distributable-zip)
-20. [Uploading to GitHub (what NOT to commit)](#uploading-to-github-what-not-to-commit)
-21. [Troubleshooting](#troubleshooting)
-22. [License](#license)
-23. [Contributing](#contributing)
+17. [Mobile & Remote (Android companion)](#mobile--remote-android-companion)
+18. [Configuration File](#configuration-file)
+19. [Project Structure](#project-structure)
+20. [Creating a Distributable ZIP](#creating-a-distributable-zip)
+21. [Uploading to GitHub (what NOT to commit)](#uploading-to-github-what-not-to-commit)
+22. [Troubleshooting](#troubleshooting)
+23. [License](#license)
+24. [Contributing](#contributing)
 
 ---
 
@@ -60,6 +61,7 @@ Licensed under the **GNU General Public License v3.0 (GPLv3)**. **Developed by R
 | Plan & Execute modes — **Chat** button + **Plan/Execute** dropdown beside the chat box | GUI / Telegram |
 | Git & version-control workflows (system `git`, confined, opt-in push/pull) | GUI / Telegram |
 | Webhooks — inbound triggers + outbound notifications (loopback `127.0.0.1:8765`) | HTTP / GUI / Telegram |
+| **Mobile & Remote** — pair the Android companion over the LAN, run jobs, plans and media transfer | `Edit → Mobile & Remote` |
 | Draw diagrams (SVG) & write documents to the Artifacts folder | GUI / Telegram |
 | **Browser Agent** — detect/choose a real browser, browse, fill forms, CAPTCHA assist, online design (EasyEDA) | GUI / Telegram |
 | MCP server — resources, prompts & tools over stdio | `python -m kairos.mcp_server` |
@@ -194,7 +196,7 @@ buttons**, and is divided into three panes:
 | Menu | Actions |
 |------|---------|
 | **File** | New Session (`Ctrl+N`), Exit, Kill Switch (Emergency) |
-| **Edit** | LLM Providers, Storage Settings, Email Settings, Telegram Settings…, Peripheral Control, Retention (Delete Expired), Skills, Agent Character…, Knowledge Graph…, Pending Knowledge…, Git & Version Control…, Webhook… |
+| **Edit** | LLM Providers, Storage Settings, Email Settings, Telegram Settings…, Peripheral Control, Retention (Delete Expired), Skills, Agent Character…, Knowledge Graph…, Pending Knowledge…, Git & Version Control…, Webhook…, Mobile & Remote… |
 | **Tools** | Predictive Engine, Browser Agent…, Drawings & Design… |
 | **Agent** | Settings…, Usage & Traces…, Plans & Tasks… |
 | **View** | Self-Reflect, Show Lessons, Refresh Status |
@@ -901,6 +903,47 @@ git-commit events. Optional HMAC signing via the outbound secret.
 
 ---
 
+## Mobile & Remote (Android companion)
+
+Kairos can act as a **LAN accelerator** for the separate KAIROS Android app. The
+phone stays local-first; the PC is used for heavy work such as web research,
+full-toolkit execution, plan handoff and media conversion.
+
+Open **Edit → Mobile & Remote…** to manage everything without editing JSON or
+restarting Kairos:
+
+- **Server** — start, stop and restart the encrypted endpoint; bind host/port;
+  live status and the actual reachable LAN address.
+- **Pairing** — show/copy the `kairos://pair?...` link, display a QR code,
+  regenerate the pairing (which immediately revokes the old phone) or forget it.
+- **Permissions** — allow/deny chat, plan, execute, media transfer and kill.
+  These are enforced by the server, not only by the UI.
+- **Audit** — the last 50 remote operations (time, operation, result, source IP,
+  duration) with no prompts, arguments, keys, mailbox or file contents.
+- **Test** — a local ping through the same client path, reporting protocol,
+  version and features.
+
+The endpoint is **off by default**, binds to `0.0.0.0:8766` when enabled, and only
+accepts loopback, RFC1918/ULA and link-local clients. It is not a cloud relay and
+does not expose a public listener by default. The pairing secret is kept in the
+OS keyring (`remote_secret`) and is never written to the config file.
+
+Protocol v2 is additive: existing Android 0.16.7 clients can still call
+`ping`, `chat`, `submit`, `job`, `jobs` and `kill`. New clients discover
+`protocol {min:1,max:2}` and `features` via `GET /v1/hello` and `ping`, then use
+`job_events`, `cancel`, `plans`, `plan_submit` and media transfer. The wire
+envelope, HKDF-SHA256 derivation and AES-256-GCM AAD strings are unchanged.
+
+```bash
+# Optional: generate a pairing link/QR from the command line
+python -m kairos.remote_api pair
+```
+
+CLI flags: `python -m kairos.remote_api serve-test --host 127.0.0.1 --port 8766 --secret <key>`
+for local protocol testing.
+
+---
+
 ## Drawings & Design (draw & write)
 
 Kairos can produce files and store them under
@@ -1061,6 +1104,19 @@ Location: `%USERPROFILE%\.kairos\config.json`
     "hooks": {},
     "outbound": {"enabled": false, "urls": [], "secret": null}
   },
+  "remote": {
+    "enabled": false,
+    "host": "0.0.0.0",
+    "port": 8766,
+    "allow_chat": true,
+    "allow_plan": true,
+    "allow_execute": true,
+    "allow_kill": true,
+    "allow_media_transfer": true,
+    "device_name": "",
+    "last_seen": null,
+    "secret": null
+  },
   "browser": {
     "enabled": false,
     "headless": false,
@@ -1087,6 +1143,7 @@ Location: `%USERPROFILE%\.kairos\config.json`
 - `agent.mode` — default chat mode: `chat`, `plan`, or `execute`.
 - `git.*` — git integration (disabled by default); `git.token` is stored in the keyring (`git_token`).
 - `webhook.*` — webhook endpoint (disabled by default; loopback **`127.0.0.1:8765`**); `webhook.secret` and `webhook.outbound.secret` live in the keyring (`webhook_secret`, `webhook_outbound_secret`).
+- `remote.*` — mobile companion endpoint (disabled by default; LAN-only). `allow_chat`, `allow_plan`, `allow_execute`, `allow_kill` and `allow_media_transfer` are enforced server-side; `device_name`/`last_seen` are display metadata. `remote.secret` lives in the keyring (`remote_secret`) and is never written to JSON.
 - `browser.*` — Browser Agent (disabled by default): `enabled`, `mode` (launch/attach/ask), `selected`, `executable`, `channel`, `attach_url`, `headless`, `allow_js_eval`, `allow_uploads`, `vision_assist`, `captcha.mode`.
 - `artifacts.*` — drawing/document output (enabled by default).
 - `mcp.server.*` — expose Kairos as an MCP server (`enabled`, `expose_resources`, `expose_prompts`).
@@ -1095,7 +1152,7 @@ All secrets are `null` in the file and live in the OS keyring (service `kairos`)
 `telegram_token`, `llm_api_key_<provider>`, `mirofish_zep_api_key`,
 `email_password_<addr>`, `github_token`, `notion_token`, `google_token`,
 `image_api_key`, `discord_token`, `webhook_secret`, `webhook_outbound_secret`,
-`git_token`.
+`git_token`, `remote_secret`.
 
 ---
 
@@ -1123,6 +1180,8 @@ kairos/
 │   ├── computer.py             # browser computer-use / design loop
 │   ├── mcp_server.py           # MCP stdio server (tools/resources/prompts)
 │   ├── mcp_client.py           # MCP stdio client
+│   ├── remote_api.py           # paired, encrypted LAN API (protocol v1/v2)
+│   ├── remote_manager.py       # remote lifecycle, pairing and revocation
 │   ├── llm/                    # multi-provider LLM client
 │   │   ├── client.py
 │   │   └── kimi.py             # backwards-compatible wrapper

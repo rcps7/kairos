@@ -2696,6 +2696,356 @@ class WebhookDialog(QDialog):
         self.accept()
 
 
+class MobileRemoteDialog(QDialog):
+    """Pair, inspect and manage the KAIROS mobile companion channel."""
+
+    def __init__(self, engine, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.manager = getattr(engine, "remote_manager", None)
+        self._worker = None
+        self._after_action = None
+        self._busy = False
+        self.setWindowTitle("Mobile & Remote")
+        self.setStyleSheet(_dialog_style())
+        self.resize(760, 680)
+        self._build()
+        self._load()
+        self._refresh()
+
+    # -- UI -------------------------------------------------------------
+    def _build(self):
+        root = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+
+        server = QGroupBox("Server")
+        sf = QFormLayout(server)
+        self.status_label = QLabel("Stopped")
+        self.status_label.setStyleSheet(f"font-weight: bold; color: {TEXT_GREY};")
+        self.enable_check = QCheckBox("Enable remote API")
+        self.host_edit = QLineEdit()
+        self.port_edit = QLineEdit()
+        self.reachable_label = QLabel("")
+        self.reachable_label.setStyleSheet(f"color: {TEXT_GREY};")
+        self.reachable_label.setWordWrap(True)
+        sf.addRow("Status:", self.status_label)
+        sf.addRow(self.enable_check)
+        sf.addRow("Bind host:", self.host_edit)
+        sf.addRow("Port:", self.port_edit)
+        sf.addRow("Reachable:", self.reachable_label)
+        row = QHBoxLayout()
+        self.start_btn = QPushButton("Start")
+        self.stop_btn = QPushButton("Stop")
+        self.restart_btn = QPushButton("Restart")
+        self.start_btn.clicked.connect(lambda: self._save(restart=False))
+        self.stop_btn.clicked.connect(lambda: self._run_action("stop"))
+        self.restart_btn.clicked.connect(lambda: self._save(restart=True))
+        for b in (self.start_btn, self.stop_btn, self.restart_btn):
+            row.addWidget(b)
+        row.addStretch()
+        sf.addRow(row)
+        layout.addWidget(server)
+
+        pair = QGroupBox("Pairing")
+        pf = QFormLayout(pair)
+        self.device_label = QLabel("No phone paired")
+        self.device_label.setWordWrap(True)
+        self.link_edit = QLineEdit()
+        self.link_edit.setReadOnly(True)
+        self.link_edit.setEchoMode(QLineEdit.Password)
+        self.link_edit.setPlaceholderText("Generate a pairing link to begin")
+        link_row = QHBoxLayout()
+        link_row.addWidget(self.link_edit)
+        self.show_check = QCheckBox("Show")
+        self.show_check.toggled.connect(
+            lambda on: self.link_edit.setEchoMode(
+                QLineEdit.Normal if on else QLineEdit.Password))
+        self.copy_btn = QPushButton("Copy")
+        self.copy_btn.clicked.connect(self._copy_link)
+        link_row.addWidget(self.show_check)
+        link_row.addWidget(self.copy_btn)
+        pf.addRow("Device:", self.device_label)
+        pf.addRow("Pair link:", link_row)
+        self.qr_label = QLabel()
+        self.qr_label.setFixedSize(190, 190)
+        self.qr_label.setAlignment(Qt.AlignCenter)
+        self.qr_label.setStyleSheet(f"border: 1px solid {BORDER}; background: white;")
+        pf.addRow("QR:", self.qr_label)
+        pair_row = QHBoxLayout()
+        self.regenerate_btn = QPushButton("Regenerate / Revoke phone")
+        self.regenerate_btn.clicked.connect(self._regenerate)
+        self.forget_btn = QPushButton("Forget pairing")
+        self.forget_btn.clicked.connect(self._forget)
+        pair_row.addWidget(self.regenerate_btn)
+        pair_row.addWidget(self.forget_btn)
+        pair_row.addStretch()
+        pf.addRow(pair_row)
+        hint = QLabel("Pair once on the same LAN. Regenerating immediately revokes the old phone.")
+        hint.setStyleSheet(f"color: {TEXT_GREY};")
+        hint.setWordWrap(True)
+        pf.addRow(hint)
+        layout.addWidget(pair)
+
+        perms = QGroupBox("Permissions")
+        pl = QVBoxLayout(perms)
+        self.allow_chat = QCheckBox("Allow chat")
+        self.allow_plan = QCheckBox("Allow plan")
+        self.allow_execute = QCheckBox("Allow execute")
+        self.allow_media = QCheckBox("Allow media transfer")
+        self.allow_kill = QCheckBox("Allow kill switch (always requires confirm=true)")
+        for c in (self.allow_chat, self.allow_plan, self.allow_execute,
+                  self.allow_media, self.allow_kill):
+            pl.addWidget(c)
+        layout.addWidget(perms)
+
+        audit = QGroupBox("Recent remote operations")
+        al = QVBoxLayout(audit)
+        self.audit_edit = QTextEdit()
+        self.audit_edit.setReadOnly(True)
+        self.audit_edit.setFont(QFont("Consolas", 9))
+        self.audit_edit.setFixedHeight(135)
+        al.addWidget(self.audit_edit)
+        arow = QHBoxLayout()
+        refresh = QPushButton("Refresh")
+        refresh.clicked.connect(self._refresh_audit)
+        clear = QPushButton("Clear log")
+        clear.clicked.connect(lambda: self._run_action("clear_audit"))
+        arow.addWidget(refresh)
+        arow.addWidget(clear)
+        arow.addStretch()
+        al.addLayout(arow)
+        layout.addWidget(audit)
+
+        test_row = QHBoxLayout()
+        self.test_btn = QPushButton("Test this PC's endpoint")
+        self.test_btn.clicked.connect(lambda: self._run_action("test_endpoint"))
+        self.test_result = QLabel("")
+        self.test_result.setStyleSheet(f"color: {TEXT_GREY};")
+        self.test_result.setWordWrap(True)
+        test_row.addWidget(self.test_btn)
+        test_row.addWidget(self.test_result, 1)
+        layout.addLayout(test_row)
+        layout.addStretch()
+        scroll.setWidget(body)
+        root.addWidget(scroll, 1)
+
+        buttons = QHBoxLayout()
+        self.save_btn = QPushButton("Save & Apply")
+        self.save_btn.clicked.connect(lambda: self._save(restart=True))
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(self.accept)
+        buttons.addStretch()
+        buttons.addWidget(self.save_btn)
+        buttons.addWidget(close_btn)
+        root.addLayout(buttons)
+
+    def _load(self):
+        cfg = (self.engine.config.get("remote", {}) or {})
+        self.enable_check.setChecked(bool(cfg.get("enabled")))
+        self.host_edit.setText(str(cfg.get("host") or "0.0.0.0"))
+        self.port_edit.setText(str(cfg.get("port") or 8766))
+        self.allow_chat.setChecked(bool(cfg.get("allow_chat", True)))
+        self.allow_plan.setChecked(bool(cfg.get("allow_plan", True)))
+        self.allow_execute.setChecked(bool(cfg.get("allow_execute", True)))
+        self.allow_media.setChecked(bool(cfg.get("allow_media_transfer", True)))
+        self.allow_kill.setChecked(bool(cfg.get("allow_kill", True)))
+
+    def _values(self):
+        try:
+            port = int(self.port_edit.text().strip() or 8766)
+        except ValueError:
+            raise ValueError("Port must be a number.")
+        if not 1 <= port <= 65535:
+            raise ValueError("Port must be between 1 and 65535.")
+        return {
+            "enabled": self.enable_check.isChecked(),
+            "host": self.host_edit.text().strip() or "0.0.0.0",
+            "port": port,
+            "allow_chat": self.allow_chat.isChecked(),
+            "allow_plan": self.allow_plan.isChecked(),
+            "allow_execute": self.allow_execute.isChecked(),
+            "allow_media_transfer": self.allow_media.isChecked(),
+            "allow_kill": self.allow_kill.isChecked(),
+        }
+
+    # -- actions --------------------------------------------------------
+    def _manager_ready(self) -> bool:
+        if self.manager is None:
+            QMessageBox.warning(self, "Kairos",
+                                "Remote manager is not available in this build.")
+            return False
+        return True
+
+    def _save(self, restart=True):
+        if not self._manager_ready():
+            return
+        try:
+            values = self._values()
+        except ValueError as e:
+            QMessageBox.warning(self, "Kairos", str(e))
+            return
+        if values["enabled"] and not self.manager.status().get("secret_configured"):
+            # Generate a pairing secret on first enable, then apply only if the
+            # keyring actually accepted it (otherwise tell the user, no loop).
+            def after_pairing(_result):
+                if self.manager.status().get("secret_configured"):
+                    self._save(restart=restart)
+                else:
+                    QMessageBox.warning(
+                        self, "Mobile & Remote",
+                        "The pairing secret could not be stored in the OS keyring. "
+                        "Fix the keyring and try again.")
+            self._run_action("new_pairing", after=after_pairing)
+            return
+        self._run_action("apply_settings", values=values)
+
+    def _run_action(self, action, after=None, **kwargs):
+        if not self._manager_ready():
+            return
+        if self._busy:
+            return
+        self._busy = True
+        self._set_busy(True)
+        self._after_action = after
+        self._worker = RemoteActionWorker(self.manager, action, **kwargs)
+        self._worker.finished.connect(self._on_action_done)
+        self._worker.failed.connect(self._on_action_failed)
+        self._worker.start()
+
+    def _on_action_done(self, result):
+        self._busy = False
+        self._set_busy(False)
+        if self._after_action:
+            after, self._after_action = self._after_action, None
+            after(result)
+        if isinstance(result, dict) and "ok" in result:
+            if result.get("ok") is False:
+                self.test_result.setText(result.get("error", "Test failed."))
+            else:
+                info = result.get("result") or {}
+                version = info.get("version", "?")
+                protocol = (info.get("protocol") or {}).get("max", "?")
+                features = len(info.get("features") or [])
+                self.test_result.setText(
+                    f"Endpoint OK: v{version}, protocol {protocol}, {features} features")
+        self._refresh()
+
+    def _on_action_failed(self, message):
+        self._busy = False
+        self._after_action = None
+        self._set_busy(False)
+        self._refresh()
+        QMessageBox.warning(self, "Mobile & Remote", str(message))
+
+    def _set_busy(self, busy):
+        for w in (self.start_btn, self.stop_btn, self.restart_btn, self.save_btn,
+                  self.regenerate_btn, self.forget_btn, self.test_btn):
+            w.setEnabled(not busy)
+
+    def _refresh(self):
+        if self.manager is None:
+            self.status_label.setText("Unavailable")
+            return
+        try:
+            st = self.manager.status()
+        except Exception as e:
+            self.status_label.setText(f"Error: {e}")
+            return
+        running = bool(st.get("running"))
+        paired = bool(st.get("secret_configured"))
+        colour = GREEN if running and paired else (RED if st.get("error") else TEXT_GREY)
+        text = "Running" if running else "Stopped"
+        if running and not paired:
+            text = "Stopped (no pairing)"
+        self.status_label.setText(text)
+        self.status_label.setStyleSheet(f"font-weight: bold; color: {colour};")
+        host = st.get("reachable_host") or st.get("host")
+        self.reachable_label.setText(
+            f"{host}:{st.get('port')}  key {st.get('kid') or '-'}"
+            + (f"  ·  {st.get('queue_depth', 0)} job(s)" if running else "")
+            + (f"\n{st.get('error')}" if st.get("error") else ""))
+        device = st.get("device_name") or "No phone paired"
+        last = st.get("last_seen")
+        if last:
+            device += f"  ·  last seen {time.strftime('%Y-%m-%d %H:%M', time.localtime(float(last)))}"
+        self.device_label.setText(device)
+        self.start_btn.setEnabled(not running)
+        self.stop_btn.setEnabled(running)
+        self.restart_btn.setEnabled(True)
+        self.test_btn.setEnabled(running)
+        self._refresh_link()
+        self._refresh_audit()
+
+    def _refresh_link(self):
+        if self.manager is None:
+            return
+        link = self.manager.pairing_link()
+        self.link_edit.setText(link)
+        self.copy_btn.setEnabled(bool(link))
+        self.regenerate_btn.setEnabled(True)
+        self.forget_btn.setEnabled(bool(link))
+        self._render_qr(link)
+
+    def _render_qr(self, link):
+        if not link:
+            self.qr_label.setText("No pairing")
+            self.qr_label.setPixmap(QPixmap())
+            return
+        try:
+            import qrcode
+            from io import BytesIO
+            img = qrcode.make(link)
+            buf = BytesIO()
+            img.save(buf, format="PNG")
+            pix = QPixmap()
+            pix.loadFromData(buf.getvalue())
+            self.qr_label.setPixmap(pix.scaled(180, 180, Qt.KeepAspectRatio,
+                                               Qt.SmoothTransformation))
+        except Exception:
+            self.qr_label.setText("QR unavailable\nCopy the link")
+
+    def _refresh_audit(self):
+        if self.manager is None:
+            return
+        try:
+            rows = self.manager.audit(50)
+        except Exception:
+            rows = []
+        lines = []
+        for r in rows:
+            ts = time.strftime("%H:%M:%S", time.localtime(float(r.get("ts", 0))))
+            ok = "ok" if r.get("ok") else "ERR"
+            lines.append(f"{ts}  {r.get('op',''):16} {ok:3} {r.get('source','')} "
+                         f"{r.get('duration_ms', 0)}ms"
+                         + (f"  {r.get('error')}" if r.get("error") else ""))
+        self.audit_edit.setPlainText("\n".join(lines) or "(no operations yet)")
+
+    def _copy_link(self):
+        link = self.link_edit.text().strip()
+        if link:
+            QApplication.clipboard().setText(link)
+            self.test_result.setText("Pairing link copied to the clipboard.")
+
+    def _regenerate(self):
+        if QMessageBox.question(
+                self, "Revoke phone",
+                "Generate a new pairing secret and revoke the current phone?",
+                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+            return
+        self._run_action("new_pairing")
+
+    def _forget(self):
+        if QMessageBox.question(
+                self, "Forget pairing",
+                "Remove the pairing secret and disconnect the phone?",
+                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+            return
+        self._run_action("revoke")
+
+
 class ArtifactsDialog(QDialog):
     """Drawings & Design: generate SVG from a description, write documents, manage files."""
 

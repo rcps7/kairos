@@ -32,10 +32,15 @@ class Job:
     ``run`` is called as ``run(emit_chunk, emit_progress)`` and should return the
     job's result. ``on_start``/``on_chunk``/``on_progress``/``on_done``/``on_error``
     receive the job id (and payload) and are invoked on the worker thread.
+
+    ``cancel_event`` is a best-effort cooperative cancellation flag. Queued jobs
+    can be removed before they start; running jobs check the flag at safe points
+    (for example between plan steps or before a tool call).
     """
 
     def __init__(self, run, label="job", on_start=None, on_chunk=None,
-                 on_progress=None, on_done=None, on_error=None, id=None):
+                 on_progress=None, on_done=None, on_error=None, on_cancel=None,
+                 id=None):
         self.id = id or _new_id()
         self.label = label
         self.run = run
@@ -44,6 +49,14 @@ class Job:
         self.on_progress = on_progress
         self.on_done = on_done
         self.on_error = on_error
+        self.on_cancel = on_cancel
+        self.cancel_event = threading.Event()
+
+    def cancel(self):
+        self.cancel_event.set()
+
+    def cancelled(self) -> bool:
+        return self.cancel_event.is_set()
 
     def emit_chunk(self, text):
         if self.on_chunk and text:
@@ -85,6 +98,26 @@ class JobQueue:
         with self._lock:
             return len(self._queue) + (1 if self._current is not None else 0)
 
+    def cancel(self, job_id: str) -> str:
+        """Cancel a queued job or request cancellation of the running job.
+
+        Returns ``"queued"`` when the job was removed before starting,
+        ``"running"`` when the running job was asked to stop cooperatively, or
+        ``"not_found"``.
+        """
+        with self._lock:
+            if self._current is not None and self._current.id == job_id:
+                self._current.cancel()
+                return "running"
+            for idx, job in enumerate(self._queue):
+                if job.id == job_id:
+                    del self._queue[idx]
+                    job.cancel()
+                    if not self._queue and self._current is None:
+                        self._idle.set()
+                    return "queued"
+        return "not_found"
+
     def wait_idle(self, timeout: float = None) -> bool:
         """Block until the queue drains (used by tests)."""
         return self._idle.wait(timeout)
@@ -104,10 +137,17 @@ class JobQueue:
 
     def _run_job(self, job: Job):
         try:
+            if job.cancelled():
+                if job.on_cancel:
+                    job.on_cancel(job.id)
+                return
             if job.on_start:
                 job.on_start(job.id)
             result = job.run(job.emit_chunk, job.emit_progress)
-            if job.on_done:
+            if (job.cancelled() and job.on_cancel
+                    and not (isinstance(result, dict) and result.get("cancelled"))):
+                job.on_cancel(job.id)
+            elif job.on_done:
                 job.on_done(job.id, result)
         except Exception as exc:  # noqa: BLE001 - surfaced to the caller's handler
             logger.exception("Job '%s' failed", job.label)

@@ -8,9 +8,10 @@ security model, the hardening measures in place, and how to report issues.
 - **Local-first.** All user data (config, keys, databases, skills) lives under
   `~/.kairos` and the configured storage root. The self-updater never touches
   user data.
-- **Secrets** (Telegram token, LLM API keys, MiroFish Zep key, email password)
-  are stored in the **OS keyring**, never in `config.json`. If the keyring is
-  unavailable, secrets are *not* written to disk.
+- **Secrets** (Telegram token, LLM API keys, MiroFish Zep key, email password,
+  git token, webhook secrets, remote pairing secret) are stored in the **OS
+  keyring**, never in `config.json`. If the keyring is unavailable, secrets are
+  *not* written to disk.
 - **Skills are untrusted code.** They run in an isolated subprocess with a
   temporary working directory and a stripped environment, and may only call a
   small whitelisted subset of engine capabilities via RPC. This is process
@@ -30,6 +31,7 @@ security model, the hardening measures in place, and how to report issues.
 | Release integrity | Bundles are signed with **Ed25519**; the updater verifies the detached `.sig` against an in-repo pinned public key (`kairos/release_pubkey.pem`) before extracting. |
 | Runtime bootstrap | Safe archive extraction; prefers trusted DLL sources. |
 | Collaboration | SSRF host policy (loopback/link-local/metadata blocked); frame caps; strict message schemas; rate limits; cert-expiry check. |
+| Mobile & Remote | LAN-only source policy; AES-256-GCM + HKDF pairing; clock-skew/nonce/replay checks; per-IP rate limits; server-side chat/plan/execute/kill permissions; bounded jobs/events/chunks; media-root confinement; secret-redacted audit. |
 | Watchdog | Kill socket requires a per-run **token**; PID image verified before terminating. |
 
 ## Reporting

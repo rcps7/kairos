@@ -113,6 +113,7 @@ class KairosEngine:
         if not headless:
             self._init_webhook()
         self.remote = None
+        self.remote_manager = None
         if not headless:
             self._init_remote()
         self._loop = None
@@ -545,20 +546,17 @@ class KairosEngine:
             self.webhook = None
 
     def _init_remote(self):
-        """Paired, encrypted LAN API for the Android app (kairos/remote_api.py)."""
-        cfg = self.config.get("remote", {}) or {}
-        if not cfg.get("enabled"):
-            return
-        if not cfg.get("secret"):
-            logger.warning("remote.enabled is set but no phone is paired; "
-                           "run `python -m kairos.remote_api pair`.")
-            return
+        """Paired, encrypted LAN API for the mobile companion."""
         try:
-            from kairos.remote_api import RemoteServer
-            self.remote = RemoteServer(self, cfg).start()
-            logger.info("Remote API listening on %s:%s", cfg.get("host", "0.0.0.0"), self.remote.port)
+            from kairos.remote_manager import RemoteManager
+            self.remote_manager = RemoteManager(self)
+            status = self.remote_manager.start()
+            if status.get("running"):
+                logger.info("Remote API listening on %s:%s",
+                            status.get("host"), status.get("port"))
         except Exception:
-            logger.exception("Failed to start the remote API.")
+            logger.exception("Failed to initialise the remote API manager.")
+            self.remote_manager = None
             self.remote = None
 
     def _init_collaboration(self):
@@ -890,7 +888,8 @@ class KairosEngine:
             if cfg.get("use_in_chat", True) or cfg.get("use_in_tools", True):
                 self.spawn_graph_extract(prompt, source="chat", kind="chat")
 
-    def _tool_loop(self, conversation: str, progress=None, full_tools: bool = False) -> str:
+    def _tool_loop(self, conversation: str, progress=None, full_tools: bool = False,
+                   cancel_event=None) -> str:
         """Run the provider-agnostic tool loop and return the final answer text.
 
         With ``full_tools`` the model is also offered the full toolkit (git,
@@ -899,6 +898,8 @@ class KairosEngine:
         """
         reply = ""
         for _ in range(MAX_TOOL_ROUNDS):
+            if cancel_event is not None and cancel_event.is_set():
+                return "(cancelled)"
             if full_tools:
                 reply = self.ask_llm(conversation, system_prompt=self._agent_tool_protocol())
             else:
@@ -909,6 +910,8 @@ class KairosEngine:
 
             results = []
             for call in calls:
+                if cancel_event is not None and cancel_event.is_set():
+                    return "(cancelled)"
                 if progress:
                     try:
                         progress(f"Running tool: {call.name} "
@@ -1000,7 +1003,7 @@ class KairosEngine:
         finally:
             self.spawn_graph_extract(prompt, "chat", "chat")
 
-    def _chat_native(self, user_content: str, progress=None) -> str:
+    def _chat_native(self, user_content: str, progress=None, cancel_event=None) -> str:
         """Native function-calling loop (OpenAI-style tools)."""
         from kairos.toolkit import available_tools, execute
 
@@ -1010,6 +1013,8 @@ class KairosEngine:
                     {"role": "user", "content": user_content}]
         reply = ""
         for _ in range(MAX_TOOL_ROUNDS):
+            if cancel_event is not None and cancel_event.is_set():
+                return "(cancelled)"
             with self._llm_gate:
                 msg = self.llm.generate_messages(messages, tools=tools)
                 self._record_usage("chat.tools")
@@ -1020,6 +1025,8 @@ class KairosEngine:
             messages.append({"role": "assistant", "content": msg.get("content") or "",
                              "tool_calls": calls})
             for c in calls:
+                if cancel_event is not None and cancel_event.is_set():
+                    return "(cancelled)"
                 fn = c.get("function", {}) or {}
                 name = fn.get("name", "")
                 try:
@@ -1140,7 +1147,7 @@ class KairosEngine:
         return f"{base}\n\n{advanced}"
 
     def run_agent(self, prompt: str, mode: str = None, attachment_paths=None,
-                  progress=None) -> dict:
+                  progress=None, cancel_event=None) -> dict:
         """Run a chat / plan / execute turn.
 
         * ``chat``    — a normal answer (tools available).
@@ -1179,12 +1186,17 @@ class KairosEngine:
         plan = self.plan_get(plan_id) or {"steps": []}
         results = []
         for i, st in enumerate(plan.get("steps", [])):
+            if cancel_event is not None and cancel_event.is_set():
+                self.plan_set_status(plan_id, "cancelled")
+                return {"mode": "execute", "plan_id": plan_id, "steps": steps,
+                        "cancelled": True, "text": "Cancelled."}
             title = st["title"]
             if progress:
                 progress(f"Executing step {i + 1}/{len(plan['steps'])}: {title}")
             self.plan_update_step(st["id"], "doing", "")
             try:
-                out = self._execute_step(prompt, title, results, context, progress)
+                out = self._execute_step(prompt, title, results, context, progress,
+                                         cancel_event=cancel_event)
                 self.plan_update_step(st["id"], "done", out)
             except Exception as e:
                 out = f"(step failed: {e})"
@@ -1199,6 +1211,43 @@ class KairosEngine:
             pass
         self.spawn_graph_extract(final, source="agent", kind="task")
         self.notify_webhook("agent.execute", {"goal": prompt[:300], "plan": plan_id})
+        return {"mode": "execute", "plan_id": plan_id, "steps": steps,
+                "text": f"Executed plan ({plan_id}):\n\n{final}"}
+
+    def run_plan(self, plan_id: str, progress=None, cancel_event=None) -> dict:
+        """Execute an existing durable plan (used by mobile plan handoff)."""
+        plan = self.plan_get(plan_id)
+        if not plan:
+            raise KeyError(f"no plan '{plan_id}'")
+        goal = plan.get("goal", "")
+        results = []
+        steps = plan.get("steps", [])
+        for i, st in enumerate(steps):
+            if cancel_event is not None and cancel_event.is_set():
+                self.plan_set_status(plan_id, "cancelled")
+                return {"mode": "execute", "plan_id": plan_id, "steps": steps,
+                        "cancelled": True, "text": "Cancelled."}
+            title = st["title"]
+            if progress:
+                progress(f"Executing step {i + 1}/{len(steps)}: {title}")
+            self.plan_update_step(st["id"], "doing", "")
+            try:
+                out = self._execute_step(goal, title, results, "", progress,
+                                         cancel_event=cancel_event)
+                self.plan_update_step(st["id"], "done", out)
+            except Exception as e:
+                out = f"(step failed: {e})"
+                self.plan_update_step(st["id"], "error", out)
+                self.record_error("agent.execute_step", e)
+            results.append(f"{i + 1}. {title}\n{out}")
+        self.plan_set_status(plan_id, "done")
+        final = "\n\n".join(results)
+        try:
+            self.knowledge.add_memory(f"[Task] {goal}\n{final[:3000]}")
+        except Exception:
+            pass
+        self.spawn_graph_extract(final, source="agent", kind="task")
+        self.notify_webhook("agent.execute", {"goal": goal[:300], "plan": plan_id})
         return {"mode": "execute", "plan_id": plan_id, "steps": steps,
                 "text": f"Executed plan ({plan_id}):\n\n{final}"}
 
@@ -1221,13 +1270,14 @@ class KairosEngine:
         return steps[:10] or [f"Complete the goal: {goal}"]
 
     def _execute_step(self, goal: str, step: str, prior: list, context: str,
-                      progress=None) -> str:
+                      progress=None, cancel_event=None) -> str:
         conv = (f"GOAL:\n{goal}\n\nCONTEXT:\n{context[:4000]}\n\n"
                 f"PRIOR RESULTS:\n" + "\n".join(prior)[:4000] +
                 f"\n\nCURRENT STEP:\n{step}\n\n"
                 "Complete ONLY this step. Use tools when needed; report the "
                 "concrete result.")
-        return self._tool_loop(conv, progress=progress, full_tools=True)
+        return self._tool_loop(conv, progress=progress, full_tools=True,
+                               cancel_event=cancel_event)
 
     def _format_plan(self, steps) -> str:
         lines = ["Plan:"]
@@ -1828,7 +1878,9 @@ class KairosEngine:
         except Exception:
             pass
         try:
-            if self.remote:
+            if self.remote_manager:
+                self.remote_manager.stop()
+            elif self.remote:
                 self.remote.stop()
         except Exception:
             pass

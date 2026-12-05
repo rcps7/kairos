@@ -1,4 +1,4 @@
-"""Paired, encrypted LAN remote API so the Kairos Android app can control this PC.
+"""Paired, encrypted LAN remote API for the Kairos mobile companion.
 
 Security model
     * Off by default (``remote.enabled``). When on it listens on the LAN
@@ -23,12 +23,15 @@ Wire format (``POST /v1/rpc``, JSON)::
     plaintext request  {"op": "...", "args": {...}}
     plaintext response {"ok": true, "result": ...} | {"ok": false, "error": "..."}
 
-Operations: ``ping``, ``chat`` (prompt), ``submit`` (prompt, mode -> job id),
-``job`` (id), ``jobs``, ``kill`` (confirm=true).
+Protocol v1 remains fully compatible. Protocol v2 is additive: ``GET /v1/hello``
+publishes ``protocol``, ``features`` and ``appVersion``; new operations add job
+events/cancel, plan handoff and media transfer.
 
 Config (``remote``)::
 
-    {"enabled": false, "host": "0.0.0.0", "port": 8766, "secret": null}
+    {"enabled": false, "host": "0.0.0.0", "port": 8766, "secret": null,
+     "allow_chat": true, "allow_plan": true, "allow_execute": true,
+     "allow_kill": true, "device_name": "", "last_seen": null}
 
 CLI: ``python -m kairos.remote_api pair`` prints the pairing link and a QR code.
 """
@@ -46,21 +49,35 @@ import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import quote
+from pathlib import Path
+from urllib.parse import quote, urlparse
 
 from kairos.jobs import Job, JobQueue
+from kairos import safety
 
 logger = logging.getLogger(__name__)
 
-PROTOCOL = 1
+PROTOCOL = 1                 # envelope version (unchanged for v1 compatibility)
+PROTOCOL_MIN = 1
+PROTOCOL_MAX = 2
+FEATURES = [
+    "jobs", "job_progress", "job_cancel", "job_events",
+    "plans", "plan_handoff", "media_transfer", "mdns",
+]
 MAX_BODY = 1_000_000
-MAX_SKEW = 120          # seconds
-NONCE_TTL = 300         # seconds a nonce (and its cached reply) is remembered
-MAX_FAILURES = 10       # per IP per minute before 429
-MAX_RESULT = 200_000    # characters returned per job result
+MAX_SKEW = 120               # seconds
+NONCE_TTL = 300              # seconds a nonce (and its cached reply) is remembered
+MAX_FAILURES = 10            # per IP per minute before 429
+MAX_RESULT = 200_000         # characters returned per job result
+MAX_OUTPUT_TAIL = 4_096      # bytes of streamed output kept for mobile polling
+MAX_EVENTS = 200             # events retained per job
 MAX_JOBS_KEPT = 50
-MAX_CONNECTIONS = 32    # concurrent handler threads
-SOCKET_TIMEOUT = 30     # seconds a single request may take (anti-slowloris)
+MAX_CONNECTIONS = 32         # concurrent handler threads
+SOCKET_TIMEOUT = 30          # seconds a single request may take (anti-slowloris)
+MAX_CHUNK = 256 * 1024       # media chunk hard cap
+MAX_MEDIA_BYTES = 2 * 1024 * 1024 * 1024
+TRANSFER_TTL = 600           # seconds a media transfer token remains valid
+MAX_AUDIT = 50
 _INFO = b"kairos-remote-v1 aes-256-gcm"
 _SALT = b"kairos-remote"
 _B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -156,6 +173,23 @@ def pairing_link(host: str, port: int, secret: str, name: str = None) -> str:
     return f"kairos://pair?host={quote(host)}&port={int(port)}&key={secret}&name={quote(name)}"
 
 
+def _inside(base: Path, target: Path) -> bool:
+    try:
+        base = base.resolve()
+        target = target.resolve()
+        return target == base or target.is_relative_to(base)
+    except Exception:
+        return False
+
+
+def _safe_error(value) -> str:
+    """Redact secrets and local filesystem paths from client/log errors."""
+    text = safety.redact_secrets(str(value or ""))
+    text = re.sub(r"[A-Za-z]:\\[^\s\"']+", "[path]", text)
+    text = re.sub(r"(?:/home|/Users|/tmp)/[^\s\"']+", "[path]", text)
+    return text[:500]
+
+
 # ---------------------------------------------------------------------------
 # Server
 # ---------------------------------------------------------------------------
@@ -171,6 +205,7 @@ class RemoteServer:
         self.kid = key_id(self.key)
         self.queue = JobQueue()
         self.jobs = collections.OrderedDict()
+        self._job_objs = {}
         self._jobs_lock = threading.Lock()
         self._nonces = {}
         self._replies = {}
@@ -179,15 +214,23 @@ class RemoteServer:
         self._conns = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self._server = None
         self._thread = None
+        self._host = str(self.cfg.get("host") or "0.0.0.0")
+        self._lan_address = lan_address()
+        self.device_name = str(self.cfg.get("device_name") or "")
+        self.last_seen = self.cfg.get("last_seen")
+        self.audit_log = collections.deque(maxlen=MAX_AUDIT)
+        self._audit_lock = threading.Lock()
+        self._transfers = {}
+        self._transfers_lock = threading.Lock()
 
     # -- lifecycle ------------------------------------------------------
     def start(self):
-        host = self.cfg.get("host", "0.0.0.0")
+        host = self._host or "0.0.0.0"
         port = int(self.cfg.get("port", 8766))
         server = self
 
         class Handler(BaseHTTPRequestHandler):
-            server_version = "KairosRemote/1"
+            server_version = "KairosRemote/2"
             timeout = SOCKET_TIMEOUT
 
             def log_message(self, *a):
@@ -212,8 +255,7 @@ class RemoteServer:
                     if not client_allowed(self.client_address[0]):
                         return self._send(403, {"error": "forbidden"})
                     if self.path == "/v1/hello":
-                        # Unauthenticated discovery: only the protocol and key id.
-                        return self._send(200, {"service": "kairos-remote", "v": PROTOCOL, "kid": server.kid})
+                        return self._send(200, server.hello())
                     self._send(404, {"error": "not found"})
                 finally:
                     server._conns.release()
@@ -253,11 +295,59 @@ class RemoteServer:
         return self._server.server_address[1] if self._server else 0
 
     def stop(self):
-        if self._server:
-            self._server.shutdown()
-            self._server.server_close()
-            self._server = None
+        server, self._server = self._server, None
+        if server:
+            try:
+                server.shutdown()
+            except Exception:
+                pass
+            try:
+                server.server_close()
+            except Exception:
+                pass
         self._thread = None
+        with self._transfers_lock:
+            self._transfers.clear()
+
+    def status(self) -> dict:
+        return {
+            "running": self._server is not None,
+            "host": self._host,
+            "port": self.port or int(self.cfg.get("port", 8766)),
+            "kid": self.kid,
+            "device_name": self.device_name,
+            "last_seen": self.last_seen,
+            "queue_depth": self.queue.pending(),
+        }
+
+    def hello(self) -> dict:
+        from kairos import __version__
+        return {
+            "service": "kairos-remote",
+            "kid": self.kid,
+            "protocol": {"min": PROTOCOL_MIN, "max": PROTOCOL_MAX},
+            "appVersion": __version__,
+            "platform": "desktop",
+            "name": socket.gethostname(),
+            "features": list(FEATURES),
+            # Keep the v1 field for older clients.
+            "v": PROTOCOL,
+        }
+
+    def audit(self, limit: int = MAX_AUDIT) -> list:
+        with self._audit_lock:
+            return list(self.audit_log)[-max(1, int(limit)):][::-1]
+
+    def _record_audit(self, op, ok, error, ip, duration):
+        with self._audit_lock:
+            self.audit_log.append({
+                "ts": self.clock(),
+                "op": str(op or ""),
+                "ok": bool(ok),
+                "error": _safe_error(error)[:200],
+                "source": str(ip or ""),
+                "duration_ms": int(max(0.0, duration) * 1000),
+            })
 
     # -- request handling ------------------------------------------------
     def _rate_limited(self, ip) -> bool:
@@ -300,6 +390,8 @@ class RemoteServer:
             self._replies[nonce.hex()] = (self.clock(), code, obj)
 
     def handle_raw(self, raw: bytes, ip: str = "127.0.0.1"):
+        started = self.clock()
+        op = ""
         try:
             env = json.loads(raw.decode("utf-8"))
             ts = int(env["ts"])
@@ -307,32 +399,55 @@ class RemoteServer:
             nonce = b64d_strict(n)
             ct = b64d_strict(str(env.get("c") or ""))
         except Exception:
+            self._record_audit("", False, "bad request", ip, self.clock() - started)
             return self._fail(ip, 400, "bad request")
         if env.get("v") != PROTOCOL or env.get("kid") != self.kid or len(nonce) != 12:
+            self._record_audit("", False, "bad envelope", ip, self.clock() - started)
             return self._fail(ip)
         if abs(self.clock() - ts) > MAX_SKEW:
+            self._record_audit("", False, "stale request", ip, self.clock() - started)
             return self._fail(ip, 401, "stale request (check the clocks)")
         try:
             req = json.loads(open_sealed(self.key, nonce, ct, req_aad(ts)).decode("utf-8"))
         except Exception:
+            self._record_audit("", False, "unauthorized", ip, self.clock() - started)
             return self._fail(ip)
+        op = str(req.get("op") or "")
         fresh, cached = self._claim_nonce(nonce)
         if not fresh:
             if cached is not None:
                 return cached
+            self._record_audit(op, False, "replayed request", ip, self.clock() - started)
             return self._fail(ip, 401, "replayed request")
         try:
-            result = {"ok": True, "result": self.dispatch(req.get("op"), req.get("args") or {})}
+            args = req.get("args") or {}
+            name = str(args.get("client_name") or "").strip()
+            if name:
+                self.device_name = name[:80]
+            self.last_seen = self.clock()
+            result = {"ok": True, "result": self.dispatch(op, args)}
+            self._record_audit(op, True, "", ip, self.clock() - started)
         except Exception as e:  # noqa: BLE001 - reported to the paired client only
-            logger.warning("remote op %r failed: %s", req.get("op"), e)
-            result = {"ok": False, "error": str(e)[:500]}
+            safe_error = _safe_error(e)
+            logger.warning("remote op %r failed: %s", op, safe_error)
+            self._record_audit(op, False, safe_error, ip, self.clock() - started)
+            result = {"ok": False, "error": safe_error}
         rn, rc = seal(self.key, json.dumps(result).encode("utf-8"), resp_aad(n))
         code, obj = 200, {"v": PROTOCOL, "n": b64e(rn), "c": b64e(rc)}
         self._remember_reply(nonce, code, obj)
         return code, obj
 
+    # -- permissions -----------------------------------------------------
+    def _allowed(self, key: str, default: bool = True) -> bool:
+        return bool(self.cfg.get(key, default))
+
+    def _require(self, key: str, default: bool = True):
+        if not self._allowed(key, default):
+            raise PermissionError(f"remote permission '{key}' is disabled")
+
     # -- operations ------------------------------------------------------
     def dispatch(self, op, args: dict):
+        args = args or {}
         if op == "ping":
             from kairos import __version__
             character = None
@@ -340,78 +455,348 @@ class RemoteServer:
                 character = (self.engine.active_character_profile() or {}).get("name")
             except Exception:
                 pass
-            return {"name": socket.gethostname(), "version": __version__,
-                    "character": character, "busy": self.queue.pending()}
+            return {
+                "name": socket.gethostname(), "version": __version__,
+                "character": character, "busy": self.queue.pending(),
+                "protocol": {"min": PROTOCOL_MIN, "max": PROTOCOL_MAX},
+                "features": list(FEATURES),
+            }
         if op == "chat":
+            self._require("allow_chat")
             prompt = str(args.get("prompt") or "").strip()
             if not prompt:
                 raise ValueError("prompt is required")
             return str(self.engine.chat(prompt))[:MAX_RESULT]
         if op == "submit":
-            return {"id": self.submit(str(args.get("prompt") or ""), args.get("mode"))}
+            mode = str(args.get("mode") or "").lower()
+            if mode in ("plan", "execute"):
+                self._require("allow_plan" if mode == "plan" else "allow_execute")
+            else:
+                self._require("allow_chat")
+            return self.submit(str(args.get("prompt") or ""), mode)
         if op == "job":
             return self.job(str(args.get("id") or ""))
         if op == "jobs":
             with self._jobs_lock:
                 return [self._public(j) for j in reversed(self.jobs.values())]
+        if op == "job_events":
+            return self.job_events(str(args.get("id") or ""), int(args.get("after") or 0))
+        if op == "cancel":
+            return self.cancel(str(args.get("id") or ""))
+        if op == "plans":
+            self._require("allow_plan")
+            return list(self.engine.plan_list(limit=int(args.get("limit") or 50)) or [])
+        if op == "plan":
+            self._require("allow_plan")
+            plan = self.engine.plan_get(str(args.get("id") or ""))
+            if not plan:
+                raise KeyError(f"no plan '{args.get('id')}'")
+            return plan
+        if op == "plan_submit":
+            self._require("allow_execute")
+            return self.plan_submit(str(args.get("goal") or ""),
+                                    args.get("steps") or [],
+                                    str(args.get("mode") or "execute"))
+        if op == "media_download":
+            self._require("allow_media_transfer")
+            return self.media_download(str(args.get("url") or ""),
+                                       str(args.get("format") or "mp4"))
+        if op == "file_chunk":
+            self._require("allow_media_transfer")
+            return self.file_chunk(str(args.get("token") or ""),
+                                   int(args.get("offset") or 0),
+                                   int(args.get("length") or MAX_CHUNK))
         if op == "kill":
+            self._require("allow_kill")
             if args.get("confirm") is not True:
                 raise ValueError("kill needs confirm=true")
             threading.Thread(target=self.engine.emergency_kill, daemon=True).start()
             return "Kill switch engaged on the PC."
         raise ValueError(f"unknown op '{op}'")
 
-    def submit(self, prompt: str, mode: str = None) -> str:
-        prompt = prompt.strip()
+    def _new_record(self, prompt, mode):
+        return {
+            "id": None, "prompt": str(prompt)[:500], "mode": mode or "default",
+            "status": "queued", "progress": "", "output_tail": "",
+            "plan_id": None, "steps": [], "result": None, "error": None,
+            "created": self.clock(), "finished": None,
+            "events": [], "seq": 0,
+        }
+
+    def submit(self, prompt: str, mode: str = None) -> dict:
+        prompt = str(prompt or "").strip()
         if not prompt:
             raise ValueError("prompt is required")
         mode = mode if mode in ("chat", "plan", "execute") else None
-        rec = {"id": None, "prompt": prompt[:500], "mode": mode or "default", "status": "queued",
-               "progress": "", "output": "", "result": None, "error": None,
-               "created": self.clock(), "finished": None}
+        rec = self._new_record(prompt, mode)
+        job_ref = {}
 
         def run(emit_chunk, emit_progress):
+            job = job_ref["job"]
+            if job.cancelled():
+                return {"cancelled": True, "text": "Cancelled."}
             if mode == "chat":
                 return self.engine.chat(prompt, progress=emit_progress)
-            return self.engine.run_agent(prompt, mode=mode, progress=emit_progress)
+            try:
+                return self.engine.run_agent(
+                    prompt, mode=mode, progress=emit_progress,
+                    cancel_event=job.cancel_event)
+            except TypeError:
+                # Older engines / test doubles may not accept cancel_event.
+                return self.engine.run_agent(prompt, mode=mode, progress=emit_progress)
 
         def on_start(_id):
             rec["status"] = "running"
+            self._append_event(rec, "status", "running")
 
         def on_progress(_id, text):
             rec["progress"] = str(text)[-500:]
+            self._append_event(rec, "progress", rec["progress"])
 
         def on_chunk(_id, text):
-            rec["output"] = (rec["output"] + str(text))[-MAX_RESULT:]
+            text = str(text or "")
+            rec["output_tail"] = (rec["output_tail"] + text)[-MAX_OUTPUT_TAIL:]
+            self._append_event(rec, "output", text[-1000:])
 
         def on_done(_id, result):
             if isinstance(result, dict):
+                if result.get("cancelled"):
+                    rec.update(status="cancelled", result=str(result.get("text") or ""),
+                               finished=self.clock())
+                    self._append_event(rec, "done", "cancelled")
+                    return
+                rec["plan_id"] = result.get("plan_id") or rec.get("plan_id")
+                rec["steps"] = result.get("steps") or rec.get("steps") or []
                 result = result.get("text") or json.dumps(result, default=str, indent=1)
-            rec.update(status="done", result=str(result)[:MAX_RESULT], finished=self.clock())
+            rec.update(status="done", result=str(result)[:MAX_RESULT],
+                       finished=self.clock())
+            self._append_event(rec, "done", "done")
 
         def on_error(_id, exc):
             rec.update(status="error", error=str(exc)[:500], finished=self.clock())
+            self._append_event(rec, "error", rec["error"])
+
+        def on_cancel(_id):
+            rec.update(status="cancelled", finished=self.clock())
+            self._append_event(rec, "done", "cancelled")
 
         job = Job(run, label="remote", on_start=on_start, on_progress=on_progress,
-                  on_chunk=on_chunk, on_done=on_done, on_error=on_error)
+                  on_chunk=on_chunk, on_done=on_done, on_error=on_error,
+                  on_cancel=on_cancel)
+        job_ref["job"] = job
         rec["id"] = job.id
         with self._jobs_lock:
             self.jobs[job.id] = rec
+            self._job_objs[job.id] = job
             while len(self.jobs) > MAX_JOBS_KEPT:
-                self.jobs.popitem(last=False)
+                old_id, _ = self.jobs.popitem(last=False)
+                self._job_objs.pop(old_id, None)
         self.queue.submit(job)
-        return job.id
+        return {"id": job.id}
+
+    def _append_event(self, rec, kind, text):
+        with self._jobs_lock:
+            if rec.get("id") is None:
+                return
+            rec["seq"] = int(rec.get("seq", 0)) + 1
+            rec.setdefault("events", []).append({
+                "seq": rec["seq"], "type": kind,
+                "text": str(text or "")[:1000], "ts": self.clock(),
+            })
+            if len(rec["events"]) > MAX_EVENTS:
+                del rec["events"][:len(rec["events"]) - MAX_EVENTS]
 
     def job(self, job_id: str) -> dict:
         with self._jobs_lock:
             rec = self.jobs.get(job_id)
             if rec is None:
                 raise KeyError(f"no job '{job_id}'")
-            return dict(rec)
+            return self._job_record(rec)
+
+    def job_events(self, job_id: str, after: int = 0) -> dict:
+        with self._jobs_lock:
+            rec = self.jobs.get(job_id)
+            if rec is None:
+                raise KeyError(f"no job '{job_id}'")
+            events = [e for e in rec.get("events", []) if int(e.get("seq", 0)) > after]
+            return {
+                "events": events,
+                "next": int(events[-1]["seq"]) if events else int(after),
+                "done": rec.get("status") in ("done", "error", "cancelled"),
+            }
+
+    def cancel(self, job_id: str) -> dict:
+        status = self.queue.cancel(job_id)
+        with self._jobs_lock:
+            rec = self.jobs.get(job_id)
+        if rec is None:
+            return {"id": job_id, "status": "not_found"}
+        if status == "queued":
+            rec.update(status="cancelled", finished=self.clock())
+            self._append_event(rec, "done", "cancelled")
+            return {"id": job_id, "status": "cancelled"}
+        if status == "running":
+            rec["status"] = "cancelling"
+            self._append_event(rec, "status", "cancellation_requested")
+            return {"id": job_id, "status": "cancellation_requested"}
+        return {"id": job_id, "status": "not_found"}
+
+    def _job_record(self, rec) -> dict:
+        return {
+            "id": rec.get("id"), "prompt": rec.get("prompt"),
+            "mode": rec.get("mode"), "status": rec.get("status"),
+            "progress": rec.get("progress"), "output_tail": rec.get("output_tail"),
+            "plan_id": rec.get("plan_id"), "steps": rec.get("steps") or [],
+            "result": rec.get("result"), "error": rec.get("error"),
+            "created": rec.get("created"), "finished": rec.get("finished"),
+        }
 
     @staticmethod
     def _public(rec):
-        return {k: rec[k] for k in ("id", "prompt", "mode", "status", "created", "finished")}
+        return {k: rec.get(k) for k in
+                ("id", "prompt", "mode", "status", "progress", "created")}
+
+    # -- plan handoff -----------------------------------------------------
+    def plan_submit(self, goal: str, steps, mode: str = "execute") -> dict:
+        goal = str(goal or "").strip()
+        if not goal:
+            raise ValueError("goal is required")
+        if not isinstance(steps, list):
+            raise ValueError("steps must be a list")
+        clean = [str(s).strip() for s in steps if str(s).strip()]
+        if not clean:
+            raise ValueError("at least one non-empty step is required")
+        if len(clean) > 20:
+            raise ValueError("too many steps (maximum 20)")
+        plan_id = self.engine.plan_create(goal, clean)
+        rec = self._new_record(goal, mode)
+        rec["plan_id"] = plan_id
+        rec["steps"] = clean
+        job_ref = {}
+
+        def run(emit_chunk, emit_progress):
+            job = job_ref["job"]
+            if job.cancelled():
+                return {"cancelled": True, "plan_id": plan_id, "steps": clean,
+                        "text": "Cancelled."}
+            try:
+                return self.engine.run_plan(plan_id, progress=emit_progress,
+                                            cancel_event=job.cancel_event)
+            except TypeError:
+                return self.engine.run_plan(plan_id, progress=emit_progress)
+
+        def on_start(_id):
+            rec["status"] = "running"
+
+        def on_progress(_id, text):
+            rec["progress"] = str(text)[-500:]
+            self._append_event(rec, "progress", rec["progress"])
+
+        def on_chunk(_id, text):
+            text = str(text or "")
+            rec["output_tail"] = (rec["output_tail"] + text)[-MAX_OUTPUT_TAIL:]
+            self._append_event(rec, "output", text[-1000:])
+
+        def on_done(_id, result):
+            if isinstance(result, dict):
+                rec["plan_id"] = result.get("plan_id") or plan_id
+                rec["steps"] = result.get("steps") or clean
+                if result.get("cancelled"):
+                    rec.update(status="cancelled", finished=self.clock(),
+                               result=str(result.get("text") or ""))
+                    self._append_event(rec, "done", "cancelled")
+                    return
+                result = result.get("text") or json.dumps(result, default=str, indent=1)
+            rec.update(status="done", result=str(result)[:MAX_RESULT],
+                       finished=self.clock())
+            self._append_event(rec, "done", "done")
+
+        def on_error(_id, exc):
+            rec.update(status="error", error=str(exc)[:500], finished=self.clock())
+            self._append_event(rec, "error", rec["error"])
+
+        def on_cancel(_id):
+            rec.update(status="cancelled", finished=self.clock())
+            self._append_event(rec, "done", "cancelled")
+
+        job = Job(run, label="remote-plan", on_start=on_start, on_progress=on_progress,
+                  on_chunk=on_chunk, on_done=on_done, on_error=on_error,
+                  on_cancel=on_cancel)
+        job_ref["job"] = job
+        rec["id"] = job.id
+        with self._jobs_lock:
+            self.jobs[job.id] = rec
+            self._job_objs[job.id] = job
+            while len(self.jobs) > MAX_JOBS_KEPT:
+                old_id, _ = self.jobs.popitem(last=False)
+                self._job_objs.pop(old_id, None)
+        self.queue.submit(job)
+        return {"id": job.id, "plan_id": plan_id}
+
+    # -- media transfer ---------------------------------------------------
+    def _media_root(self) -> Path:
+        try:
+            return Path(self.engine.media.media_dir).resolve()
+        except Exception:
+            root = self.cfg.get("media_root")
+            if root:
+                return Path(root).resolve()
+            storage = (getattr(self.engine, "config", {}) or {}).get("storage_root")
+            return (Path(storage or Path.home()) / "Kairos" / "Media").resolve()
+
+    @staticmethod
+    def _validate_media_url(url: str):
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError("media URL must be http(s)")
+        return url
+
+    def media_download(self, url: str, fmt: str = "mp4") -> dict:
+        url = self._validate_media_url(url)
+        fmt = "mp3" if str(fmt).lower() == "mp3" else "mp4"
+        data = self.engine.download_media(url, fmt)
+        path = Path(str(data.get("path") or ""))
+        root = self._media_root()
+        if not path or not _inside(root, path) or not path.is_file():
+            raise ValueError("downloaded file is outside the media root")
+        size = path.stat().st_size
+        if size > MAX_MEDIA_BYTES:
+            raise ValueError("downloaded file is too large for remote transfer")
+        token = _secrets.token_urlsafe(24)
+        with self._transfers_lock:
+            self._transfers[token] = {
+                "kid": self.kid, "path": str(path), "size": size,
+                "expires": self.clock() + TRANSFER_TTL,
+            }
+        return {
+            "id": data.get("id"), "title": data.get("title") or path.stem,
+            "size": size, "sha256": safety.sha256_file(path),
+            "transfer_token": token, "expires": self.clock() + TRANSFER_TTL,
+        }
+
+    def file_chunk(self, token: str, offset: int = 0, length: int = MAX_CHUNK) -> dict:
+        with self._transfers_lock:
+            item = self._transfers.get(str(token))
+            if not item or item["kid"] != self.kid:
+                raise ValueError("invalid or expired transfer token")
+            if self.clock() > item["expires"]:
+                self._transfers.pop(str(token), None)
+                raise ValueError("invalid or expired transfer token")
+            path = Path(item["path"])
+            size = int(item["size"])
+        if offset < 0 or length <= 0:
+            raise ValueError("invalid chunk range")
+        length = min(int(length), MAX_CHUNK)
+        if offset > size:
+            raise ValueError("offset past end of file")
+        with path.open("rb") as f:
+            f.seek(offset)
+            data = f.read(length)
+        return {
+            "data": base64.b64encode(data).decode("ascii"),
+            "offset": offset, "length": len(data), "size": size,
+            "eof": offset + len(data) >= size,
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -456,17 +841,52 @@ def pair(cfg: dict, save) -> str:
 class EchoEngine:
     """Deterministic stand-in engine for protocol tests (no LLM needed)."""
 
+    def __init__(self):
+        self._plans = {}
+
     def active_character_profile(self):
         return {"name": "Echo"}
 
     def chat(self, prompt, progress=None):
         return f"echo: {prompt}"
 
-    def run_agent(self, prompt, mode=None, progress=None):
+    def run_agent(self, prompt, mode=None, progress=None, cancel_event=None):
         if progress:
             progress("step 1/1")
         time.sleep(0.2)
         return {"mode": mode or "chat", "text": f"done [{mode or 'default'}]: {prompt}"}
+
+    def plan_create(self, goal, steps=None):
+        import uuid
+        pid = uuid.uuid4().hex[:12]
+        self._plans[pid] = {
+            "id": pid, "goal": goal, "status": "pending",
+            "steps": [{"id": f"{pid}-{i}", "idx": i, "title": str(s), "status": "pending",
+                       "result": ""} for i, s in enumerate(steps or [], 1)],
+        }
+        return pid
+
+    def plan_get(self, plan_id):
+        return self._plans.get(plan_id)
+
+    def plan_list(self, limit=50):
+        return list(self._plans.values())[-limit:]
+
+    def run_plan(self, plan_id, progress=None, cancel_event=None):
+        plan = self._plans.get(plan_id)
+        if not plan:
+            raise KeyError(plan_id)
+        for i, step in enumerate(plan.get("steps", []), 1):
+            if cancel_event is not None and cancel_event.is_set():
+                plan["status"] = "cancelled"
+                return {"cancelled": True, "plan_id": plan_id, "steps": plan["steps"],
+                        "text": "Cancelled."}
+            step["status"] = "done"
+            if progress:
+                progress(f"step {i}/{len(plan['steps'])}")
+        plan["status"] = "done"
+        return {"mode": "execute", "plan_id": plan_id, "steps": plan["steps"],
+                "text": f"done plan: {plan['goal']}"}
 
     def emergency_kill(self):
         return True
@@ -494,9 +914,10 @@ def _main(argv=None):
             qr.print_ascii(invert=True)
         except Exception:
             pass
-        print("Set remote.enabled to true in the config and restart Kairos to start the server.")
+        print("Set remote.enabled to true in Kairos (Edit -> Mobile & Remote) and start it.")
         return 0
-    srv = RemoteServer(EchoEngine(), {"host": a.host, "port": a.port, "secret": a.secret}).start()
+    srv = RemoteServer(EchoEngine(), {"host": a.host, "port": a.port,
+                                      "secret": a.secret}).start()
     print(f"kairos-remote test server on {a.host}:{srv.port}", flush=True)
     try:
         while True:

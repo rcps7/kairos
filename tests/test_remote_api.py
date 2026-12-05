@@ -104,6 +104,13 @@ def test_rate_limit_after_failures():
     assert not srv._rate_limited("10.0.0.10")
 
 
+def test_error_redaction_hides_paths_and_secrets():
+    text = ra._safe_error(ValueError(r"C:\Users\someone\secret.txt sk-1234567890123456"))
+    assert "[path]" in text
+    assert "C:\\Users" not in text
+    assert "sk-1234567890123456" not in text
+
+
 def test_lan_only():
     for ok in ("127.0.0.1", "192.168.1.4", "10.1.2.3", "172.16.0.1", "fe80::1", "::1", "fd00::5", "::ffff:192.168.0.2"):
         assert ra.client_allowed(ok), ok
@@ -150,7 +157,16 @@ def test_end_to_end_over_http_runs_job():
 
 def test_config_keeps_secret_out_of_json(monkeypatch):
     from kairos import config
-    assert config.DEFAULT_CONFIG["remote"] == {"enabled": False, "host": "0.0.0.0", "port": 8766, "secret": None}
+    remote = config.DEFAULT_CONFIG["remote"]
+    assert remote["enabled"] is False
+    assert remote["host"] == "0.0.0.0"
+    assert remote["port"] == 8766
+    assert remote["secret"] is None
+    for key in ("allow_chat", "allow_plan", "allow_execute", "allow_kill",
+                "allow_media_transfer"):
+        assert remote[key] is True
+    assert remote["device_name"] == ""
+    assert remote["last_seen"] is None
 
 
 def test_serve_test_defaults_to_loopback_and_stop_clears_thread():
@@ -164,3 +180,163 @@ def test_serve_test_defaults_to_loopback_and_stop_clears_thread():
     finally:
         srv.stop()
     assert srv._thread is None and srv._server is None
+
+
+def _get_json(port, path):
+    import urllib.request
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=10) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def test_hello_and_ping_publish_protocol_v2():
+    srv = ra.RemoteServer(ra.EchoEngine(), {"host": "127.0.0.1", "port": 0,
+                                            "secret": SECRET}).start()
+    try:
+        hello = _get_json(srv.port, "/v1/hello")
+        assert hello["service"] == "kairos-remote"
+        assert hello["kid"] == srv.kid
+        assert hello["protocol"] == {"min": 1, "max": 2}
+        assert hello["appVersion"]
+        assert "jobs" in hello["features"] and "plan_handoff" in hello["features"]
+        ping = ra.call("127.0.0.1", srv.port, SECRET, "ping")
+        assert ping["protocol"] == {"min": 1, "max": 2}
+        assert "job_events" in ping["features"]
+    finally:
+        srv.stop()
+
+
+def test_job_records_events_and_plan_handoff():
+    srv = ra.RemoteServer(ra.EchoEngine(), {"host": "127.0.0.1", "port": 0,
+                                            "secret": SECRET}).start()
+    try:
+        port = srv.port
+        jid = ra.call("127.0.0.1", port, SECRET, "submit",
+                      {"prompt": "build", "mode": "execute"})["id"]
+        for _ in range(100):
+            job = ra.call("127.0.0.1", port, SECRET, "job", {"id": jid})
+            if job["status"] in ("done", "error", "cancelled"):
+                break
+            time.sleep(0.02)
+        for key in ("id", "prompt", "mode", "status", "progress", "output_tail",
+                    "plan_id", "steps", "result", "error", "created", "finished"):
+            assert key in job
+        assert job["status"] == "done"
+        events = ra.call("127.0.0.1", port, SECRET, "job_events",
+                         {"id": jid, "after": 0})
+        assert events["done"] is True
+        assert events["next"] >= 1
+        seqs = [e["seq"] for e in events["events"]]
+        assert seqs == sorted(set(seqs))
+
+        submitted = ra.call("127.0.0.1", port, SECRET, "plan_submit",
+                            {"goal": "ship", "steps": ["one", "two"]})
+        assert submitted["plan_id"]
+        plan = ra.call("127.0.0.1", port, SECRET, "plan", {"id": submitted["plan_id"]})
+        assert plan["goal"] == "ship" and len(plan["steps"]) == 2
+        plans = ra.call("127.0.0.1", port, SECRET, "plans")
+        assert any(p["id"] == submitted["plan_id"] for p in plans)
+    finally:
+        srv.stop()
+
+
+def test_cancel_queued_job_does_not_start():
+    srv = ra.RemoteServer(ra.EchoEngine(), {"host": "127.0.0.1", "port": 0,
+                                            "secret": SECRET}).start()
+    try:
+        port = srv.port
+        first = ra.call("127.0.0.1", port, SECRET, "submit",
+                        {"prompt": "first", "mode": "execute"})["id"]
+        second = ra.call("127.0.0.1", port, SECRET, "submit",
+                         {"prompt": "second", "mode": "execute"})["id"]
+        cancelled = ra.call("127.0.0.1", port, SECRET, "cancel", {"id": second})
+        assert cancelled["status"] == "cancelled"
+        time.sleep(0.35)
+        assert ra.call("127.0.0.1", port, SECRET, "job", {"id": second})["status"] == "cancelled"
+    finally:
+        srv.stop()
+
+
+def test_media_transfer_is_root_confined(tmp_path):
+    media = tmp_path / "media"
+    media.mkdir()
+    inside = media / "clip.mp4"
+    inside.write_bytes(b"0123456789")
+
+    class MediaEngine(ra.EchoEngine):
+        def __init__(self):
+            super().__init__()
+            self.media = type("M", (), {"media_dir": media})()
+            self.config = {"storage_root": str(tmp_path)}
+            self._path = inside
+
+        def download_media(self, url, fmt="mp4"):
+            return {"id": "m1", "title": "clip", "path": str(self._path)}
+
+    srv = ra.RemoteServer(MediaEngine(), {"secret": SECRET})
+    info = srv.dispatch("media_download", {"url": "https://example.com/a", "format": "mp4"})
+    assert info["size"] == 10 and info["sha256"]
+    chunk = srv.dispatch("file_chunk", {"token": info["transfer_token"],
+                                        "offset": 0, "length": 4})
+    assert ra.b64d(chunk["data"]) == b"0123" and chunk["eof"] is False
+    tail = srv.dispatch("file_chunk", {"token": info["transfer_token"],
+                                       "offset": 8, "length": 100})
+    assert tail["eof"] is True and ra.b64d(tail["data"]) == b"89"
+    with pytest.raises(ValueError):
+        srv.dispatch("file_chunk", {"token": "bad", "offset": 0, "length": 1})
+
+    outside = tmp_path / "outside.mp4"
+    outside.write_bytes(b"x")
+    eng = MediaEngine()
+    eng._path = outside
+    with pytest.raises(ValueError):
+        ra.RemoteServer(eng, {"secret": SECRET}).dispatch(
+            "media_download", {"url": "https://example.com/a"})
+
+
+def test_remote_manager_apply_and_revoke(monkeypatch):
+    import copy
+    import keyring
+    from kairos import remote_manager
+
+    cfg = {"remote": {"enabled": True, "host": "127.0.0.1", "port": 0,
+                      "secret": SECRET, "device_name": "", "last_seen": None}}
+    monkeypatch.setattr(remote_manager.config, "load_config",
+                        lambda: copy.deepcopy(cfg))
+    monkeypatch.setattr(remote_manager.config, "save_config",
+                        lambda c: (cfg.clear(), cfg.update(copy.deepcopy(c))))
+    monkeypatch.setattr(keyring, "delete_password", lambda *a, **k: None)
+
+    class Eng:
+        def __init__(self):
+            self.config = copy.deepcopy(cfg)
+            self.remote = None
+
+    eng = Eng()
+    mgr = remote_manager.RemoteManager(eng)
+    st = mgr.apply_settings({"enabled": True, "host": "127.0.0.1", "port": 0})
+    assert st["running"] is True and eng.remote is not None
+    revoked = mgr.revoke()
+    assert revoked["running"] is False
+    assert revoked["secret_configured"] is False
+    assert eng.remote is None
+
+
+def test_remote_manager_lifecycle():
+    from kairos import remote_manager
+
+    class Eng:
+        def __init__(self):
+            self.config = {"remote": {"enabled": True, "host": "127.0.0.1",
+                                      "port": 0, "secret": SECRET}}
+            self.remote = None
+
+    eng = Eng()
+    mgr = remote_manager.RemoteManager(eng)
+    started = mgr.start()
+    assert started["running"] is True
+    assert eng.remote is not None
+    assert mgr.status()["kid"] == eng.remote.kid
+    assert mgr.pairing_link().startswith("kairos://pair?")
+    assert mgr.audit(10) == []
+    stopped = mgr.stop()
+    assert stopped["running"] is False and eng.remote is None

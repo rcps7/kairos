@@ -166,6 +166,18 @@ def _check_rag_and_computer():
     assert hasattr(computer, "run")
 
 
+def _check_remote_companion():
+    from kairos import remote_api, remote_manager
+    secret = remote_api.new_secret()
+    srv = remote_api.RemoteServer(remote_api.EchoEngine(), {"secret": secret})
+    hello = srv.hello()
+    assert hello["protocol"] == {"min": 1, "max": 2}
+    assert hello["kid"] == srv.kid
+    for feature in ("jobs", "job_events", "plans", "plan_handoff", "media_transfer"):
+        assert feature in hello["features"]
+    assert hasattr(remote_manager, "RemoteManager")
+
+
 CHECKS = [
     ("guardrails", _check_guardrails),
     ("safety", _check_safety),
@@ -186,6 +198,7 @@ CHECKS = [
     ("mcp extras", _check_mcp_extras),
     ("graph recovery", _check_graph_recovery),
     ("browser agent", _check_browser_agent),
+    ("remote companion", _check_remote_companion),
 ]
 
 

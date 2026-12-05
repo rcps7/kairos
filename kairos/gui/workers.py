@@ -125,6 +125,26 @@ class UpdateDownloadWorker(QThread):
             self.failed.emit(str(e))
 
 
+class RemoteActionWorker(QThread):
+    """Run a RemoteManager operation off the GUI thread."""
+
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, manager, action, **kwargs):
+        super().__init__()
+        self.manager = manager
+        self.action = action
+        self.kwargs = kwargs
+
+    def run(self):
+        try:
+            fn = getattr(self.manager, self.action)
+            self.finished.emit(fn(**self.kwargs))
+        except Exception as e:
+            self.failed.emit(str(e))
+
+
 class CouncilWorker(QThread):
     progress = Signal(str)
     finished = Signal(dict)
