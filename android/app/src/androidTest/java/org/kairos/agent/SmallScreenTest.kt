@@ -59,7 +59,7 @@ class SmallScreenTest {
 
         compose.onNodeWithTag("more").performClick()
         listOf("tab_Memory", "tab_Connect", "tab_Skills", "tab_Git",
-            "tab_Media", "tab_PC", "tab_Browser", "tab_Serial").forEach { tag ->
+            "tab_Media", "tab_PC", "tab_Browser", "tab_Serial", "tab_Update").forEach { tag ->
             compose.onNodeWithTag(tag).performScrollTo().assertExists()
         }
         compose.onNodeWithTag("tab_PC").performScrollTo().performClick()

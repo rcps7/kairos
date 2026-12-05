@@ -187,10 +187,11 @@ fun KairosRoot(vm: MainViewModel, app: KairosApp) {
     )
     val primaryTags = listOf("Chat", "Provider", "Characters", "Library", "Plans")
     val secondary = listOf(6 to "Connect", 7 to "Skills", 8 to "Git", 9 to "Media", 10 to "PC",
-        11 to "Browser", 12 to "Serial", 3 to "Memory")
+        11 to "Browser", 12 to "Serial", 3 to "Memory", 13 to "Update")
     val secondaryLabel = mapOf("Memory" to "Memory", "Connect" to "Email & Telegram",
         "Skills" to "Skills", "Git" to "Git", "Media" to "Media & Voice",
-        "PC" to "PC remote", "Browser" to "Browser agent", "Serial" to "USB serial")
+        "PC" to "PC remote", "Browser" to "Browser agent", "Serial" to "USB serial",
+        "Update" to "App update")
     var confirmClear by remember { mutableStateOf(false) }
     LaunchedEffect(vm.pendingPairLink) {
         if (vm.pendingPairLink != null) tab = 10
@@ -228,7 +229,7 @@ fun KairosRoot(vm: MainViewModel, app: KairosApp) {
                             val glyphs = mapOf("Memory" to "\uD83E\uDDE0", "Connect" to "\u2709",
                                 "Skills" to "\u2699", "Git" to "\uD83C\uDF33", "Media" to "\u25B6",
                                 "PC" to "\uD83D\uDCBB", "Browser" to "\uD83C\uDF10",
-                                "Serial" to "\uD83D\uDD0C")
+                                "Serial" to "\uD83D\uDD0C", "Update" to "\u21BB")
                             secondary.forEach { (i, t) ->
                                 DropdownMenuItem(
                                     text = { Text(secondaryLabel[t] ?: t) },
@@ -288,7 +289,8 @@ fun KairosRoot(vm: MainViewModel, app: KairosApp) {
                     9 -> MediaScreen(app)
                     10 -> PcScreen(app, vm.pendingPairLink, vm::consumePairLink)
                     11 -> BrowserScreen(app)
-                    else -> SerialScreen(app)
+                    12 -> SerialScreen(app)
+                    else -> UpdateScreen()
                 }
             }
         }

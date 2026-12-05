@@ -63,6 +63,7 @@ class UiSmokeTest {
             "tab_PC" to "pc",
             "tab_Browser" to "browser",
             "tab_Serial" to "serial",
+            "tab_Update" to "update",
         )
         compose.onNodeWithTag("more").performClick()
         more.forEach { (tag, _) -> compose.onNodeWithTag(tag).assertExists() }

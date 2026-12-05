@@ -21,6 +21,16 @@ not accept the prebuilt native binaries bundled by `youtubedl-android` (yt-dlp, 
 ffmpeg). The `fdroid` flavour simply omits on-device media download; you can still download
 media on a paired PC through the remote-control feature.
 
+## In-app updates
+
+- **full:** open **More → App update** to check GitHub Releases. The app verifies both the
+  release `SHA256SUMS.txt` and the APK signing certificate before opening Android's installer.
+  Updates install over the existing package with the same signing key, so chats, memories,
+  plans, settings and Keystore-backed secrets are kept. Android replaces the previous APK;
+  downloaded update packages are cleaned from the app cache automatically.
+- **fdroid:** this build never self-updates and has no `REQUEST_INSTALL_PACKAGES` permission.
+  F-Droid delivers its updates.
+
 ## Build
 
 ```sh

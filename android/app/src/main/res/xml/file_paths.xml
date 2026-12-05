@@ -3,4 +3,5 @@
 <paths>
     <external-files-path name="media" path="media/" />
     <files-path name="media_internal" path="media/" />
+    <cache-path name="update_apks" path="updates/" />
 </paths>

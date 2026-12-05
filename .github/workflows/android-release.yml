@@ -78,11 +78,16 @@ jobs:
           test "$(wc -l < out/SHA256SUMS.txt)" -eq 2
           ls -l out
 
-      - name: Prove the fdroid APK has no media engine payloads
+      - name: Prove the fdroid APK has no self-update or media engine payloads
         run: |
           set -euo pipefail
           if unzip -Z1 out/app-fdroid-release.apk | grep -Ei '(^|/)(yt-dlp|youtube-dl|python|ffmpeg)([^/]*)$'; then
             echo "The fdroid APK unexpectedly contains a media-engine payload"; exit 1
+          fi
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt 2>/dev/null | sort -V | tail -1)
+          test -x "$AAPT"
+          if "$AAPT" dump permissions out/app-fdroid-release.apk | grep -q REQUEST_INSTALL_PACKAGES; then
+            echo "The fdroid APK must not request REQUEST_INSTALL_PACKAGES"; exit 1
           fi
 
       - name: Verify APK signatures

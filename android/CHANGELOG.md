@@ -1,5 +1,14 @@
 # KAIROS for Android — Changelog
 
+## Unreleased
+
+- **full build only:** More → App update checks GitHub Releases, verifies the release SHA-256
+  and the APK signing certificate, then opens the Android installer. The package ID and signing
+  key stay the same, so chats, memories, plans, API keys and settings are preserved.
+- Downloaded update packages are removed automatically; Android replaces the old APK in place.
+- The `fdroid` build remains policy-compliant: it never self-updates and has no
+  `REQUEST_INSTALL_PACKAGES` permission. F-Droid delivers its updates.
+
 ## 0.16.7-android.2 (versionCode 4)
 
 - Chat is now safe to clear while a reply is streaming; stale callbacks cannot overwrite a new

@@ -25,6 +25,7 @@ import org.kairos.agent.llm.Providers
 import org.kairos.agent.telegram.BotHost
 import org.kairos.agent.telegram.TelegramService
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import org.kairos.agent.agent.SkillTools
 import org.kairos.agent.agent.GitTools
@@ -151,6 +152,10 @@ class KairosApp : Application() {
         KairosJobService.observe(this, jobs)
         botHost = AppBotHost(this)
         if (settings.telegramEnabled) runCatching { TelegramService.start(this) }
+        // Remove stale downloaded update packages after a successful install. No user data is touched.
+        mediaScope.launch {
+            runCatching { org.kairos.agent.update.UpdateEngines.create(this@KairosApp).cleanup() }
+        }
     }
 }
 
