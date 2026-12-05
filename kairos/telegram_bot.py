@@ -401,22 +401,32 @@ class TelegramBot:
             "/whoami - show your Telegram user ID"
         )
 
+    def _conversation_for(self, update: Update):
+        try:
+            chat_id = update.effective_chat.id
+            return self.engine.channel_conversation(f"telegram:{chat_id}")
+        except Exception:
+            return None
+
     async def chat_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         prompt = " ".join(context.args)
         if not prompt:
             await update.message.reply_text("Usage: /chat <message>")
             return
+        cid = self._conversation_for(update)
         cfg = config.load_config().get("agent", {}) or {}
         if cfg.get("streaming", True) and hasattr(self.engine, "stream_chat"):
-            await self._stream_chat(update, prompt)
+            await self._stream_chat(update, prompt, conversation_id=cid)
             return
         try:
-            reply = await asyncio.to_thread(self.engine.chat, prompt)
+            reply = await asyncio.to_thread(self.engine.chat, prompt,
+                                            conversation_id=cid)
             await update.message.reply_text(reply[:3900])
         except Exception as e:
             await update.message.reply_text(f"LLM error: {e}")
 
-    async def _stream_chat(self, update: Update, prompt: str):
+    async def _stream_chat(self, update: Update, prompt: str,
+                           conversation_id: str = None):
         import queue
         import threading
         import time as _time
@@ -424,7 +434,8 @@ class TelegramBot:
 
         def worker():
             try:
-                for piece in self.engine.stream_chat(prompt):
+                for piece in self.engine.stream_chat(
+                        prompt, conversation_id=conversation_id):
                     q.put(("chunk", piece))
                 q.put(("done", None))
             except Exception as e:

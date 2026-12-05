@@ -89,6 +89,7 @@ class KairosGUI(QMainWindow):
         self.apply_stylesheet()
         self.init_ui()
         self._wire_collaboration()
+        self._restore_conversation()
 
     def _wire_collaboration(self):
         collab = getattr(self.engine, "collab", None)
@@ -357,6 +358,7 @@ class KairosGUI(QMainWindow):
 
         file_menu = menubar.addMenu("&File")
         file_menu.addAction("New Session", self.new_session, "Ctrl+N")
+        file_menu.addAction("Forget This Session\u2026", self.forget_session)
         file_menu.addSeparator()
         file_menu.addAction("Exit", self.close, "Alt+F4")
         kill_action = QAction("Kill Switch (Emergency)", self)
@@ -1662,8 +1664,46 @@ class KairosGUI(QMainWindow):
             timer.stop()
         self._deep_timer = None
 
+    def _restore_conversation(self):
+        """Show the last few turns of the persisted conversation on startup."""
+        try:
+            messages = self.engine.conversation_messages(limit=20)
+        except Exception:
+            messages = []
+        if not messages:
+            return
+        self._append_bubble("Kairos", "Restored the previous conversation.",
+                            "system", TEXT_GREY)
+        for m in messages:
+            role = m.get("role")
+            text = str(m.get("content") or "")
+            if not text:
+                continue
+            if role == "user":
+                self._append_bubble("You", text, "user", "#58a6ff")
+            elif role == "assistant":
+                self._append_bubble("Kairos", text, "kairos", GREEN)
+
     def new_session(self):
+        try:
+            self.engine.new_conversation()
+        except Exception:
+            pass
         self._clear_bubbles()
+
+    def forget_session(self):
+        if QMessageBox.question(
+                self, "Forget this session",
+                "Delete this conversation from local history and start a new session?",
+                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+            return
+        try:
+            self.engine.forget_conversation()
+        except Exception as e:
+            QMessageBox.warning(self, "Kairos", str(e))
+            return
+        self._clear_bubbles()
+        self.statusBar().showMessage("Conversation forgotten.", 5000)
 
     def clear_chat(self):
         """Clear only the on-screen chat window (no data is deleted)."""

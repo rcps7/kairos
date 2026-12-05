@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import sqlite3
 import threading
@@ -37,16 +38,38 @@ class ErrorMemory:
                     created_at TEXT
                 );
             """)
+            cols = {r[1] for r in cur.execute("PRAGMA table_info(errors)").fetchall()}
+            for name, kind in (("fingerprint", "TEXT"), ("count", "INTEGER DEFAULT 1"),
+                               ("last_seen", "TEXT"), ("status", "TEXT DEFAULT 'new'")):
+                if name not in cols:
+                    cur.execute(f"ALTER TABLE errors ADD COLUMN {name} {kind}")
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_errors_fingerprint "
+                        "ON errors(fingerprint)")
             self.conn.commit()
+
+    @staticmethod
+    def fingerprint(context: str, error: str) -> str:
+        raw = f"{context or ''}|{str(error or '')[:800]}".encode("utf-8", "ignore")
+        return hashlib.sha256(raw).hexdigest()[:16]
 
     def record(self, context: str, error: str):
         try:
+            fp = self.fingerprint(context, error)
+            now = datetime.now(timezone.utc).isoformat()
             with self._lock:
                 cur = self.conn.cursor()
-                cur.execute(
-                    "INSERT INTO errors (context, error, created_at) VALUES (?,?,?)",
-                    (context, str(error)[:2000], datetime.now(timezone.utc).isoformat())
-                )
+                row = cur.execute(
+                    "SELECT id, count FROM errors WHERE fingerprint=? ORDER BY id DESC LIMIT 1",
+                    (fp,)).fetchone()
+                if row:
+                    cur.execute(
+                        "UPDATE errors SET count=?, last_seen=?, error=? WHERE id=?",
+                        (int(row[1] or 1) + 1, now, str(error)[:2000], row[0]))
+                else:
+                    cur.execute(
+                        "INSERT INTO errors (context, error, created_at, fingerprint, "
+                        "count, last_seen, status) VALUES (?,?,?,?,?,?,?)",
+                        (context, str(error)[:2000], now, fp, 1, now, "new"))
                 self.conn.commit()
         except Exception:
             logger.exception("Failed to record error.")

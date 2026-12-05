@@ -1,6 +1,6 @@
 # KAIROS Roadmap
 
-Current version: **0.17.1** · License: GNU General Public License v3.0 (GPLv3) ·
+Current version: **0.17.2** · License: GNU General Public License v3.0 (GPLv3) ·
 Developed by RC · Repo: https://github.com/rcps7/kairos
 
 This document tracks shipped functionality and the forward plan. Each release is
@@ -9,7 +9,7 @@ published on GitHub Releases with a **signed** `KAIROS-agent-bundle.zip` (plus
 digest and the Ed25519 signature against the pinned public key.
 
 Verification gates for every release: `python -m compileall kairos`,
-`python -m kairos.evaluation` (21/21) and `python -m pytest -q tests` (151 passing).
+`python -m kairos.evaluation` (22/22) and `python -m pytest -q tests` (160 passing).
 
 ---
 
@@ -58,6 +58,7 @@ Verification gates for every release: `python -m compileall kairos`,
 | 0.16.6 | Updater | Desktop update checks ignore Android/iOS releases and never fall back to the source archive; a release without the signed desktop bundle is not offered. |
 | 0.17.0 | Mobile companion | Additive remote protocol v2 (`GET /v1/hello` with `protocol`/`features`, `job_events`, `cancel`, `plans`, `plan_submit`, media transfer), a `RemoteManager` for start/stop/restart/pair/revoke, per-operation audit, `Edit → Mobile & Remote…`, and a status indicator. v1 Android 0.16.7 clients remain compatible. |
 | 0.17.1 | Security hardening (F1–F9) | Central secret registry; complete config/MCP secret redaction; public webhook bind requires a secret; SSRF policy for scrape/browser; shell `deny/argv/full` modes with confined cwd and scrubbed env; exact signed `KAIROS-agent-bundle.zip` updater asset; ZIP entry/size/ratio/link/ADS limits; CI evaluation + offscreen GUI; docs/branch matrix. |
+| 0.17.2 | Continuity & containment | Persistent per-channel conversation memory (`conversations.db`), GUI restore/new/forget session, Telegram per-chat context; hidden one-window `pythonw` watchdog launcher with 3/hour crash restart and logs; Qt/thread/job/skill crash containment; sanitized crash reports; grouped error memory. |
 | 0.16.5 | Browser Agent | Renamed **Web Designer → Browser Agent** (left panel + toolbar + Tools menu; always reachable; `browser_control` granted to all built-ins). Detects installed/running browsers and can **launch controlled** (Chrome/Edge/Brave/Vivaldi/Opera/Firefox) or **attach** over CDP. Rich actions: browse, fill/type, click by selector/text/coords, form fill, uploads (gated), JS (gated), screenshots, CAPTCHA detection + human-in-the-loop, and a goal-driven design loop with optional vision assist and `ask_user`. New modules `browsers.py`; tools `browser_*`; Telegram `/browser`. |
 
 Plan A is **fully complete**; Plan B's wave backlog is **fully complete**.

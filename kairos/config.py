@@ -32,6 +32,13 @@ DEFAULT_CONFIG = {
     "peripherals": {
         "default_baud": 115200
     },
+    "watchdog": {
+        "auto_start": True,
+        "hidden": True,
+        "restart_on_crash": True,
+        "max_restarts_per_hour": 3,
+        "log_path": None
+    },
     "retention_days": 30,
     "setup_done": False,
     "mirofish": {
@@ -93,6 +100,13 @@ DEFAULT_CONFIG = {
         "shell_mode": "deny",
         "shell_timeout": 30,
         "shell_max_output": 8000,
+        "context": {
+            "enabled": True,
+            "persist": True,
+            "max_turns": 20,
+            "max_chars": 6000,
+            "store_path": None
+        },
         "skill_sandbox": "subprocess",
         "budgets": {
             "daily_tokens": 0

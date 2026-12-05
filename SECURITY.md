@@ -32,6 +32,8 @@ security model, the hardening measures in place, and how to report issues.
 | Updater | Only the exact signed `KAIROS-agent-bundle.zip`; **sha256** + Ed25519 verification; safe archive extraction with entry/size/ratio/link/ADS limits; explicit install confirmation. |
 | Release integrity | Bundles are signed with **Ed25519**; the updater verifies the detached `.sig` against an in-repo pinned public key (`kairos/release_pubkey.pem`) before extracting. |
 | Runtime bootstrap | Safe archive extraction; prefers trusted DLL sources. |
+| Continuity | Conversation history is local (`conversations.db`), permission-restricted, capped and deletable. Crash reports are secret-redacted. |
+| Fault containment | Qt event, thread, job-callback and skill exceptions are contained and recorded; the hidden watchdog restarts after an unexpected exit at most 3/hour, never after an intentional kill. |
 | Collaboration | SSRF host policy (loopback/link-local/metadata blocked); frame caps; strict message schemas; rate limits; cert-expiry check. |
 | Mobile & Remote | LAN-only source policy; AES-256-GCM + HKDF pairing; clock-skew/nonce/replay checks; per-IP rate limits; server-side chat/plan/execute/kill permissions; bounded jobs/events/chunks; media-root confinement; secret-redacted audit. |
 | Watchdog | Kill socket requires a per-run **token**; PID image verified before terminating. |

@@ -18,6 +18,15 @@ import threading
 logger = logging.getLogger(__name__)
 
 _ids = itertools.count(1)
+
+
+def _safe_callback(callback, *args):
+    if not callback:
+        return
+    try:
+        callback(*args)
+    except Exception:
+        logger.exception("Job callback failed and was contained.")
 _ids_lock = threading.Lock()
 
 
@@ -138,21 +147,18 @@ class JobQueue:
     def _run_job(self, job: Job):
         try:
             if job.cancelled():
-                if job.on_cancel:
-                    job.on_cancel(job.id)
+                _safe_callback(job.on_cancel, job.id)
                 return
-            if job.on_start:
-                job.on_start(job.id)
+            _safe_callback(job.on_start, job.id)
             result = job.run(job.emit_chunk, job.emit_progress)
             if (job.cancelled() and job.on_cancel
                     and not (isinstance(result, dict) and result.get("cancelled"))):
-                job.on_cancel(job.id)
-            elif job.on_done:
-                job.on_done(job.id, result)
+                _safe_callback(job.on_cancel, job.id)
+            else:
+                _safe_callback(job.on_done, job.id, result)
         except Exception as exc:  # noqa: BLE001 - surfaced to the caller's handler
             logger.exception("Job '%s' failed", job.label)
-            if job.on_error:
-                job.on_error(job.id, exc)
+            _safe_callback(job.on_error, job.id, exc)
         finally:
             with self._lock:
                 self._current = None

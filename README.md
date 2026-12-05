@@ -133,9 +133,13 @@ These are stored securely:
 | Kill switch (emergency shutdown) | `kill.bat` |
 | Linux/macOS | `./run.sh` (or `python -m kairos.main`) |
 
-`run.bat` opens two windows:
-1. **KAIROS** — the main GUI.
-2. **Kairos Watchdog** — the background monitor enforcing the kill switch.
+`run.bat` opens **one GUI window**. The watchdog is still a separate process for
+kill-switch independence, but it runs hidden with `pythonw.exe` and logs to
+`~/.kairos/logs/watchdog.log`. Use `run_console.bat` or `watchdog.bat --console`
+when you want visible diagnostics.
+
+`python -m kairos.main` also auto-starts a hidden watchdog if
+`watchdog.auto_start` is true.
 
 ---
 
@@ -196,13 +200,32 @@ buttons**, and is divided into three panes:
 
 | Menu | Actions |
 |------|---------|
-| **File** | New Session (`Ctrl+N`), Exit, Kill Switch (Emergency) |
+| **File** | New Session (`Ctrl+N`), Forget This Session…, Exit, Kill Switch (Emergency) |
 | **Edit** | LLM Providers, Storage Settings, Email Settings, Telegram Settings…, Peripheral Control, Retention (Delete Expired), Skills, Agent Character…, Knowledge Graph…, Pending Knowledge…, Git & Version Control…, Webhook…, Mobile & Remote… |
 | **Tools** | Predictive Engine, Browser Agent…, Drawings & Design… |
 | **Agent** | Settings…, Usage & Traces…, Plans & Tasks… |
 | **View** | Self-Reflect, Show Lessons, Refresh Status |
 | **Window** | Minimize, Maximize |
 | **Help** | About Kairos |
+
+---
+
+## Conversation Memory & Sessions
+
+KAIROS keeps a persistent, per-channel conversation history.
+
+- The last turns are restored when the GUI starts.
+- **New Session (`Ctrl+N`)** starts a fresh conversation.
+- **Forget This Session…** deletes the current conversation from local history.
+- **Clear** only hides the visible bubbles; it does not delete the conversation.
+- Telegram keeps a separate conversation per chat ID, so the phone and the
+  desktop do not overwrite each other's context.
+- History is capped by `agent.context.max_turns` / `max_chars`; only the recent
+  transcript is sent to the model.
+
+Storage: `%USERPROFILE%\.kairos\conversations.db` (permission-restricted SQLite).
+Messages are local; no conversation content is sent anywhere except the selected
+LLM provider.
 
 ---
 
@@ -695,6 +718,10 @@ The default baud rate is configurable in `config.json` under `peripherals.defaul
 
 KAIROS writes a heartbeat every 5 seconds. A separate **watchdog** process monitors
 it and force-kills KAIROS if the heartbeat stops (the agent hung or went rogue).
+The watchdog is launched hidden by `run.bat` and logs to
+`%USERPROFILE%\.kairos\logs\watchdog.log`. It can restart KAIROS after an
+unexpected crash, capped at **3 restarts per hour**; it never restarts after a
+kill-switch file, GUI/batch/Telegram kill, or clean exit.
 
 ### Kill KAIROS at any time
 
@@ -715,6 +742,7 @@ it and force-kills KAIROS if the heartbeat stops (the agent hung or went rogue).
 - **Kill-switch file** — creating `~/.kairos/KILLSWITCH`
 - **Kill socket** — send `KILL` to `127.0.0.1:50055`
 - **Stale heartbeat** — no heartbeat for 60 s → auto-kill
+- **Unexpected process exit** — optional hidden restart, max 3/hour
 - **`--kill` flag** — one-shot shutdown
 
 ---
@@ -723,8 +751,10 @@ it and force-kills KAIROS if the heartbeat stops (the agent hung or went rogue).
 
 KAIROS maintains a persistent error log and learns from its mistakes.
 
-1. Every caught error (LLM, web, media, peripherals, skills) is recorded with context
-   to a SQLite error memory.
+1. Every caught error (LLM, web, media, peripherals, skills, tools, Qt slots,
+   worker threads and crashes) is recorded with context to a SQLite error memory.
+   Duplicate errors are grouped by fingerprint; sanitized crash reports are kept
+   under `%USERPROFILE%\.kairos\crashes`.
 2. **`Self-Reflect`** (GUI `View → Self-Reflect`, or Telegram `/reflect`) sends recent
    errors to the LLM, which produces root causes, corrective actions, and a
    "lesson learned".
@@ -1088,7 +1118,21 @@ Location: `%USERPROFILE%\.kairos\config.json`
     "allow_shell": false,
     "shell_mode": "deny",
     "shell_timeout": 30,
-    "shell_max_output": 8000
+    "shell_max_output": 8000,
+    "context": {
+      "enabled": true,
+      "persist": true,
+      "max_turns": 20,
+      "max_chars": 6000,
+      "store_path": null
+    }
+  },
+  "watchdog": {
+    "auto_start": true,
+    "hidden": true,
+    "restart_on_crash": true,
+    "max_restarts_per_hour": 3,
+    "log_path": null
   },
   "git": {
     "enabled": false,
@@ -1151,6 +1195,8 @@ Location: `%USERPROFILE%\.kairos\config.json`
 - `character.dir_name` — folder under `<storage_root>/Kairos/` holding character profiles.
 - `agent.mode` — default chat mode: `chat`, `plan`, or `execute`.
 - `agent.allow_shell` / `agent.shell_mode` — shell is off by default. Even with `allow_shell=true`, commands are refused unless `shell_mode` is explicitly `argv` (no shell, confined working directory, scrubbed environment) or `full` (platform shell).
+- `agent.context.*` — persistent conversation history: `enabled`, `persist`, `max_turns`, `max_chars`, optional `store_path`.
+- `watchdog.*` — hidden watchdog auto-start and crash-restart policy (`auto_start`, `hidden`, `restart_on_crash`, `max_restarts_per_hour`, `log_path`).
 - `web.allow_private_targets` — SSRF policy for scrape/learn/browser navigation. `false` blocks loopback, RFC1918, link-local and cloud-metadata addresses; enable only for deliberate local development.
 - `git.*` — git integration (disabled by default); `git.token` is stored in the keyring (`git_token`).
 - `webhook.*` — webhook endpoint (disabled by default; loopback **`127.0.0.1:8765`**); `webhook.secret` and `webhook.outbound.secret` live in the keyring (`webhook_secret`, `webhook_outbound_secret`).
@@ -1175,6 +1221,8 @@ kairos/
 │   ├── main.py                 # KairosEngine + entry point
 │   ├── config.py               # config + keyring secrets
 │   ├── secrets.py              # central secret path registry/redaction
+│   ├── conversation.py         # persistent multi-turn chat history
+│   ├── faults.py               # Qt/thread crash containment + crash reports
 │   ├── characters.py           # Agent Character manager
 │   ├── characters_presets.py   # built-in character presets
 │   ├── watchdog.py             # watchdog / kill switch

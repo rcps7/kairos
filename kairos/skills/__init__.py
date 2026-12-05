@@ -28,10 +28,11 @@ class {class_name}(Skill):
 
 
 class SkillManager:
-    def __init__(self, skills_dir: str):
+    def __init__(self, skills_dir: str, error_sink=None):
         self.skills_dir = Path(skills_dir)
         self.skills_dir.mkdir(parents=True, exist_ok=True)
         self.skills = {}
+        self.error_sink = error_sink
         self._load_all()
 
     def _load_all(self):
@@ -51,8 +52,13 @@ class SkillManager:
                 if isinstance(obj, type) and issubclass(obj, Skill) and obj is not Skill:
                     self.skills[obj.name] = obj()
                     logger.info("Loaded skill: %s", obj.name)
-        except Exception:
+        except Exception as exc:
             logger.error("Failed to load skill %s:\n%s", py_file, traceback.format_exc())
+            if self.error_sink:
+                try:
+                    self.error_sink(f"skill.load:{py_file.stem}", exc)
+                except Exception:
+                    logger.exception("Skill error sink failed.")
 
     def list_skills(self) -> list:
         return [{"name": s.name, "description": s.description} for s in self.skills.values()]

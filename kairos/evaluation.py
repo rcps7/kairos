@@ -188,6 +188,31 @@ def _check_hardening():
     assert config.DEFAULT_CONFIG["agent"]["shell_mode"] == "deny"
 
 
+def _check_continuity():
+    import json
+    import tempfile
+    from pathlib import Path
+    from kairos import config, faults, watchdog
+    from kairos.conversation import ConversationStore
+
+    d = Path(tempfile.mkdtemp(prefix="kairos_conv_"))
+    store = ConversationStore(d / "conversations.db")
+    try:
+        cid = store.create("Eval")
+        store.append(cid, "user", "my name is RC")
+        store.append(cid, "assistant", "Noted.")
+        assert "USER: my name is RC" in store.context_text(cid)
+        assert store.latest() == cid
+    finally:
+        store.close()
+    report = faults.CrashReporter(directory=d).report(
+        "eval", ValueError("token sk-1234567890123456"))
+    assert "sk-1234567890123456" not in json.dumps(report)
+    assert hasattr(watchdog, "ensure_running")
+    assert config.DEFAULT_CONFIG["agent"]["context"]["enabled"] is True
+    assert config.DEFAULT_CONFIG["watchdog"]["restart_on_crash"] is True
+
+
 def _check_remote_companion():
     from kairos import remote_api, remote_manager
     secret = remote_api.new_secret()
@@ -222,6 +247,7 @@ CHECKS = [
     ("browser agent", _check_browser_agent),
     ("remote companion", _check_remote_companion),
     ("security hardening", _check_hardening),
+    ("continuity & containment", _check_continuity),
 ]
 
 
