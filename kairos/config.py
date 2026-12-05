@@ -6,6 +6,7 @@ from pathlib import Path
 import keyring
 
 from kairos import safety
+from kairos import secrets as secret_store
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,9 @@ DEFAULT_CONFIG = {
         "file_root": None,
         "allow_file_write": True,
         "allow_shell": False,
+        "shell_mode": "deny",
+        "shell_timeout": 30,
+        "shell_max_output": 8000,
         "skill_sandbox": "subprocess",
         "budgets": {
             "daily_tokens": 0
@@ -162,6 +166,9 @@ DEFAULT_CONFIG = {
         "enabled": True,
         "poll_seconds": 5
     },
+    "web": {
+        "allow_private_targets": False
+    },
     "rag": {
         "rerank": True,
         "top_k": 6
@@ -232,47 +239,15 @@ def load_config() -> dict:
     # Recursively backfill missing defaults (nested dicts included).
     _deep_merge(DEFAULT_CONFIG, cfg)
 
-    if not cfg.get("telegram_token"):
-        cfg["telegram_token"] = _keyring_get("telegram_token")
-
-    for pid, p in cfg.get("llm_providers", {}).items():
-        if not p.get("api_key"):
-            p["api_key"] = _keyring_get(f"llm_api_key_{pid}")
-
-    mirofish = cfg.setdefault("mirofish", {})
-    if not mirofish.get("zep_api_key"):
-        mirofish["zep_api_key"] = _keyring_get("mirofish_zep_api_key")
-
-    # Email password: load from keyring; migrate any plaintext copy out of the file.
-    email = cfg.setdefault("email", {})
-    addr = (email.get("email") or "").strip()
-    if addr:
-        if not email.get("password"):
-            email["password"] = _keyring_get(f"email_password_{addr}")
-        pwd = email.get("password")
-        if pwd:
-            if _keyring_set(f"email_password_{addr}", pwd):
-                email["password"] = None
-                try:
-                    _write_raw(cfg)
-                except Exception:
-                    pass
-
-    webhook = cfg.setdefault("webhook", {})
-    if not webhook.get("secret"):
-        webhook["secret"] = _keyring_get("webhook_secret")
-    wh_out = webhook.setdefault("outbound", {})
-    if not wh_out.get("secret"):
-        wh_out["secret"] = _keyring_get("webhook_outbound_secret")
-
-    remote = cfg.setdefault("remote", {})
-    if not remote.get("secret"):
-        remote["secret"] = _keyring_get("remote_secret")
-
-    gitcfg = cfg.setdefault("git", {})
-    if not gitcfg.get("token"):
-        gitcfg["token"] = _keyring_get("git_token")
-
+    # Migrate any legacy plaintext secrets out of the file, then hydrate the
+    # in-memory copy from the OS keyring. The file itself never keeps secrets.
+    plaintext = secret_store.has_plaintext(cfg)
+    secret_store.hydrate_config(cfg, _keyring_get)
+    if plaintext:
+        try:
+            save_config(cfg)
+        except Exception:
+            logger.exception("Could not migrate plaintext config secrets to the keyring.")
     return cfg
 
 
@@ -281,53 +256,16 @@ def save_config(cfg: dict):
     with _config_lock:
         cfg = copy.deepcopy(cfg)
 
-        # Secrets are NEVER written to disk: store in keyring, and null them in
-        # the file even if the keyring is unavailable.
-        token = cfg.get("telegram_token")
-        cfg["telegram_token"] = None
-        if token and not _keyring_set("telegram_token", token):
-            logger.warning("Keyring unavailable; Telegram token not written to disk.")
-
-        for pid, p in cfg.get("llm_providers", {}).items():
-            key = p.get("api_key")
-            p["api_key"] = None
-            if key and not _keyring_set(f"llm_api_key_{pid}", key):
-                logger.warning("Keyring unavailable; API key for '%s' not written to disk.", pid)
-
-        mirofish = cfg.setdefault("mirofish", {})
-        zkey = mirofish.get("zep_api_key")
-        mirofish["zep_api_key"] = None
-        if zkey and not _keyring_set("mirofish_zep_api_key", zkey):
-            logger.warning("Keyring unavailable; MiroFish key not written to disk.")
-
-        email = cfg.setdefault("email", {})
-        epwd = email.get("password")
-        email["password"] = None
-        addr = (email.get("email") or "").strip()
-        if epwd and addr and not _keyring_set(f"email_password_{addr}", epwd):
-            logger.warning("Keyring unavailable; email password not written to disk.")
-
-        webhook = cfg.setdefault("webhook", {})
-        wsecret = webhook.get("secret")
-        webhook["secret"] = None
-        if wsecret and not _keyring_set("webhook_secret", wsecret):
-            logger.warning("Keyring unavailable; webhook secret not written to disk.")
-        wh_out = webhook.setdefault("outbound", {})
-        osecret = wh_out.get("secret")
-        wh_out["secret"] = None
-        if osecret and not _keyring_set("webhook_outbound_secret", osecret):
-            logger.warning("Keyring unavailable; outbound webhook secret not written to disk.")
-
-        remote = cfg.setdefault("remote", {})
-        rsecret = remote.get("secret")
-        remote["secret"] = None
-        if rsecret and not _keyring_set("remote_secret", rsecret):
-            logger.warning("Keyring unavailable; remote pairing secret not written to disk.")
-
-        gitcfg = cfg.setdefault("git", {})
-        gtoken = gitcfg.get("token")
-        gitcfg["token"] = None
-        if gtoken and not _keyring_set("git_token", gtoken):
-            logger.warning("Keyring unavailable; git token not written to disk.")
+        # Secrets are NEVER written to disk: store in the keyring through the
+        # central registry, and null them in the file even if keyring fails.
+        found = secret_store.scrub_config(cfg)
+        for key, value in found.items():
+            if not _keyring_set(key, value):
+                logger.warning("Keyring unavailable; secret '%s' not written to disk.", key)
 
         _write_raw(cfg)
+
+
+def redacted_config(cfg: dict = None) -> dict:
+    """Return a display/log/MCP-safe config copy with every secret nulled."""
+    return secret_store.redact_config(cfg if cfg is not None else load_config())

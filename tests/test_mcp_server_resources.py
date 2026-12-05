@@ -25,6 +25,31 @@ def test_mcp_resources_and_prompts(monkeypatch):
     assert "goalX" in got["messages"][0]["content"]["text"]
 
 
+def test_mcp_config_resource_hides_every_secret(monkeypatch):
+    from kairos import config
+    cfg = {
+        "telegram_token": "TG",
+        "llm_providers": {"p": {"api_key": "LLM"}},
+        "mirofish": {"zep_api_key": "ZEP"},
+        "email": {"email": "a@b.com", "password": "MAIL"},
+        "git": {"token": "GIT"},
+        "webhook": {"secret": "WH", "outbound": {"secret": "WHO"}},
+        "remote": {"secret": "REMOTE"},
+        "connectors": {"github": {"token": "GH"}, "notion": {"token": "NT"},
+                       "google": {"token": "GO"}},
+        "discord": {"token": "DC"},
+        "agent": {"image": {"api_key": "IMG"}},
+    }
+    monkeypatch.setattr(config, "load_config", lambda: cfg)
+    safe = mcp_server._redacted_config()
+    assert safe["telegram_token"] is None
+    assert safe["llm_providers"]["p"]["api_key"] is None
+    assert safe["remote"]["secret"] is None
+    assert safe["connectors"]["github"]["token"] is None
+    assert safe["discord"]["token"] is None
+    assert safe["agent"]["image"]["api_key"] is None
+
+
 def test_mcp_can_disable_resources(monkeypatch):
     monkeypatch.setattr(mcp_server, "_server_cfg",
                         lambda: {"expose_resources": False, "expose_prompts": False})

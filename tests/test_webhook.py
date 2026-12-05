@@ -70,3 +70,18 @@ def test_public_bind_refused():
     cfg = {"enabled": True, "host": "0.0.0.0", "port": 0, "allow_public_bind": False}
     with pytest.raises(PermissionError):
         webhook.WebhookManager(_Engine(), cfg).start()
+
+
+def test_public_bind_without_secret_refused():
+    import pytest
+    cfg = {"enabled": True, "host": "0.0.0.0", "port": 0, "allow_public_bind": True}
+    with pytest.raises(PermissionError, match="secret"):
+        webhook.WebhookManager(_Engine(), cfg).start()
+
+
+def test_unauthorized_when_public_and_no_secret():
+    mgr = webhook.WebhookManager(_Engine(), {"secret": None})
+    mgr._loopback = False
+    assert mgr._authorized({}, b"") is False
+    mgr._loopback = True
+    assert mgr._authorized({}, b"") is True

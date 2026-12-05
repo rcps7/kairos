@@ -130,6 +130,29 @@ def test_missing_bundle_never_falls_back_to_the_source_archive(monkeypatch):
     assert "zipball" not in (info["download_url"] or "")
 
 
+def test_only_the_exact_signed_bundle_is_accepted(monkeypatch):
+    monkeypatch.setattr(updater, "local_version", lambda: "0.16.3")
+    bad = _release("v0.16.9", [_asset("something-else.zip")])
+    monkeypatch.setattr(
+        updater.httpx, "get", _fake_get(bad, [bad, _desktop("v0.16.5")])
+    )
+    info = updater.check_for_update()
+    assert info["latest_version"] == "v0.16.5"
+    assert info["asset_name"] == "KAIROS-agent-bundle.zip"
+
+
+def test_source_zipball_is_never_used(monkeypatch):
+    monkeypatch.setattr(updater, "local_version", lambda: "0.16.3")
+    release = _release("v0.16.9", [])
+    release["zipball_url"] = "https://api.github.com/repos/rcps7/kairos/zipball/v0.16.9"
+    monkeypatch.setattr(
+        updater.httpx, "get", _fake_get(release, [release, _desktop("v0.16.5")])
+    )
+    info = updater.check_for_update()
+    assert info["latest_version"] == "v0.16.5"
+    assert "zipball" not in (info["download_url"] or "")
+
+
 def test_latest_404_falls_back_to_the_release_list(monkeypatch):
     monkeypatch.setattr(updater, "local_version", lambda: "0.16.4")
     monkeypatch.setattr(

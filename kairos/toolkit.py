@@ -8,6 +8,7 @@ returned tool calls. All tool output is treated as untrusted data.
 import json
 import logging
 import os
+import shlex
 import subprocess
 
 from kairos import safety
@@ -220,6 +221,62 @@ def _confine(path: str) -> str:
     return target
 
 
+def _child_env() -> dict:
+    """Minimal environment for shell commands; never inherit provider secrets."""
+    keys = ("PATH", "SystemRoot", "SYSTEMROOT", "TEMP", "TMP", "HOME",
+            "USERPROFILE", "LANG", "LC_ALL", "PATHEXT", "COMSPEC")
+    env = {k: os.environ[k] for k in keys if k in os.environ}
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    return env
+
+
+def _run_command(command: str) -> str:
+    """Run a command with an explicit, configurable isolation mode.
+
+    ``agent.shell_mode``:
+      * ``deny`` (default) - refuse even when ``allow_shell`` is true;
+      * ``argv``          - parse an argv list and run without a shell;
+      * ``full``          - run through the platform shell (explicit opt-in).
+
+    The child runs inside ``agent.file_root`` with a scrubbed environment, a
+    bounded timeout and bounded output.
+    """
+    cfg = _agent_cfg()
+    if not cfg.get("allow_shell", False):
+        raise PermissionError("Shell execution is disabled (agent.allow_shell).")
+    mode = str(cfg.get("shell_mode", "deny") or "deny").lower()
+    if mode not in ("deny", "argv", "full"):
+        mode = "deny"
+    if mode == "deny":
+        raise PermissionError(
+            "Shell execution is blocked by agent.shell_mode='deny'. "
+            "Set it to 'argv' or 'full' explicitly if you accept the risk.")
+    command = str(command or "").strip()
+    if not command:
+        raise ValueError("command is required")
+    cwd = _file_root()
+    if not os.path.isdir(cwd):
+        raise PermissionError("agent.file_root does not exist or is not a directory")
+    use_shell = mode == "full"
+    if use_shell:
+        argv = command
+    else:
+        argv = shlex.split(command, posix=(os.name != "nt"))
+        if not argv:
+            raise ValueError("command is empty after parsing")
+    timeout = max(1, min(int(cfg.get("shell_timeout", 30) or 30), 300))
+    max_output = max(1000, min(int(cfg.get("shell_max_output", 8000) or 8000), 100000))
+    try:
+        out = subprocess.run(
+            argv, shell=use_shell, capture_output=True, text=True,
+            timeout=timeout, cwd=cwd, env=_child_env(),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"Command timed out after {timeout}s.") from exc
+    return ((out.stdout or "") + (out.stderr or ""))[:max_output]
+
+
 def capability_for(name: str):
     """Return the capability required for a tool (or None if unrestricted)."""
     return _CAP.get(name)
@@ -310,13 +367,7 @@ def execute(engine, name: str, args: dict) -> str:
         p = _confine(args.get("path", "") or ".")
         return "\n".join(sorted(os.listdir(p))[:500])
     if name == "run_command":
-        if not _agent_cfg().get("allow_shell", False):
-            raise PermissionError("Shell execution is disabled (agent.allow_shell).")
-        import tempfile
-        out = subprocess.run(args.get("command", ""), shell=True, capture_output=True,
-                             text=True, timeout=30, cwd=tempfile.gettempdir(),
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return (out.stdout + out.stderr)[:8000]
+        return _run_command(args.get("command", ""))
     if name == "sql_query":
         from kairos import sql_tool
         return sql_tool.run_sql(args.get("sql", ""), files=args.get("files"),

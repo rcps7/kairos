@@ -166,6 +166,28 @@ def _check_rag_and_computer():
     assert hasattr(computer, "run")
 
 
+def _check_hardening():
+    from kairos import config, secrets, updater
+    from kairos.web import SSRFError, validate_url
+
+    cfg = {"telegram_token": "TG", "remote": {"secret": "REMOTE"},
+           "connectors": {"github": {"token": "GH"}}, "discord": {"token": "DC"}}
+    safe = secrets.redact_config(cfg)
+    assert safe["telegram_token"] is None
+    assert safe["remote"]["secret"] is None
+    assert safe["connectors"]["github"]["token"] is None
+    assert safe["discord"]["token"] is None
+    try:
+        validate_url("http://127.0.0.1:8765/health", allow_private=False)
+        raise AssertionError("SSRF guard allowed loopback")
+    except SSRFError:
+        pass
+    assert updater.DESKTOP_ASSET_NAME == "KAIROS-agent-bundle.zip"
+    assert updater._desktop_asset([{"name": "other.zip"}]) is None
+    assert updater._desktop_asset([{"name": "KAIROS-agent-bundle.zip"}])
+    assert config.DEFAULT_CONFIG["agent"]["shell_mode"] == "deny"
+
+
 def _check_remote_companion():
     from kairos import remote_api, remote_manager
     secret = remote_api.new_secret()
@@ -199,6 +221,7 @@ CHECKS = [
     ("graph recovery", _check_graph_recovery),
     ("browser agent", _check_browser_agent),
     ("remote companion", _check_remote_companion),
+    ("security hardening", _check_hardening),
 ]
 
 

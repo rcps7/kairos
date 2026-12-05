@@ -31,11 +31,12 @@ Licensed under the **GNU General Public License v3.0 (GPLv3)**. **Developed by R
 17. [Mobile & Remote (Android companion)](#mobile--remote-android-companion)
 18. [Configuration File](#configuration-file)
 19. [Project Structure](#project-structure)
-20. [Creating a Distributable ZIP](#creating-a-distributable-zip)
-21. [Uploading to GitHub (what NOT to commit)](#uploading-to-github-what-not-to-commit)
-22. [Troubleshooting](#troubleshooting)
-23. [License](#license)
-24. [Contributing](#contributing)
+20. [Branch & Release Matrix](#branch--release-matrix)
+21. [Creating a Distributable ZIP](#creating-a-distributable-zip)
+22. [Uploading to GitHub (what NOT to commit)](#uploading-to-github-what-not-to-commit)
+23. [Troubleshooting](#troubleshooting)
+24. [License](#license)
+25. [Contributing](#contributing)
 
 ---
 
@@ -1047,6 +1048,8 @@ KAIROS can update itself from GitHub Releases.
 - Clicking **Update available** asks for confirmation, then downloads the new
   release, replaces the program files, installs any new dependencies from
   `requirements.txt`, and restarts KAIROS.
+- Only the exact **`KAIROS-agent-bundle.zip`** asset with its `.sig` is accepted.
+  Mobile APKs, generic ZIPs and GitHub source archives are never used.
 
 Your data is never touched: config, API keys (keyring), custom skills, the
 knowledge library, and media are all preserved.
@@ -1082,7 +1085,10 @@ Location: `%USERPROFILE%\.kairos\config.json`
     "native_tools": false,
     "streaming": true,
     "allow_file_write": true,
-    "allow_shell": false
+    "allow_shell": false,
+    "shell_mode": "deny",
+    "shell_timeout": 30,
+    "shell_max_output": 8000
   },
   "git": {
     "enabled": false,
@@ -1117,6 +1123,9 @@ Location: `%USERPROFILE%\.kairos\config.json`
     "last_seen": null,
     "secret": null
   },
+  "web": {
+    "allow_private_targets": false
+  },
   "browser": {
     "enabled": false,
     "headless": false,
@@ -1141,6 +1150,8 @@ Location: `%USERPROFILE%\.kairos\config.json`
 - `active_character` — id of the active Agent Character (see [Agent Characters](#agent-characters)).
 - `character.dir_name` — folder under `<storage_root>/Kairos/` holding character profiles.
 - `agent.mode` — default chat mode: `chat`, `plan`, or `execute`.
+- `agent.allow_shell` / `agent.shell_mode` — shell is off by default. Even with `allow_shell=true`, commands are refused unless `shell_mode` is explicitly `argv` (no shell, confined working directory, scrubbed environment) or `full` (platform shell).
+- `web.allow_private_targets` — SSRF policy for scrape/learn/browser navigation. `false` blocks loopback, RFC1918, link-local and cloud-metadata addresses; enable only for deliberate local development.
 - `git.*` — git integration (disabled by default); `git.token` is stored in the keyring (`git_token`).
 - `webhook.*` — webhook endpoint (disabled by default; loopback **`127.0.0.1:8765`**); `webhook.secret` and `webhook.outbound.secret` live in the keyring (`webhook_secret`, `webhook_outbound_secret`).
 - `remote.*` — mobile companion endpoint (disabled by default; LAN-only). `allow_chat`, `allow_plan`, `allow_execute`, `allow_kill` and `allow_media_transfer` are enforced server-side; `device_name`/`last_seen` are display metadata. `remote.secret` lives in the keyring (`remote_secret`) and is never written to JSON.
@@ -1163,6 +1174,7 @@ kairos/
 ├── kairos/                     # main package
 │   ├── main.py                 # KairosEngine + entry point
 │   ├── config.py               # config + keyring secrets
+│   ├── secrets.py              # central secret path registry/redaction
 │   ├── characters.py           # Agent Character manager
 │   ├── characters_presets.py   # built-in character presets
 │   ├── watchdog.py             # watchdog / kill switch
@@ -1210,6 +1222,19 @@ kairos/
 ```
 
 ---
+
+## Branch & Release Matrix
+
+| Branch | Purpose | Release tags |
+|---|---|---|
+| `master` | Desktop/PySide6 source of truth | `vX.Y.Z` (desktop bundle + `.sig`) |
+| `android` | Separate Android companion project | `vX.Y.Z-android.N` |
+| feature branches | Short-lived work merged into `master` | none |
+
+Desktop releases must never be tagged with `-android`/`-ios`; the updater ignores
+those tags and only accepts the signed `KAIROS-agent-bundle.zip`. The Android
+project is maintained separately and must not be released from the desktop
+bundle.
 
 ## Creating a Distributable ZIP
 

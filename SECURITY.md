@@ -25,9 +25,11 @@ security model, the hardening measures in place, and how to report issues.
 |------|---------|
 | Telegram | **Manual allowlist** of user IDs; every command and button is authorized. |
 | Skills | Name validation + path confinement; subprocess sandbox; whitelisted engine RPC. |
-| Secrets | Keyring-only; never persisted on keyring failure; config ACL-restricted. |
-| Config | Atomic writes (tmp + replace) under a lock; recursive default backfill. |
-| Updater | GitHub release asset **sha256** verification; safe archive extraction (no zip-slip); explicit install confirmation. |
+| Secrets | Central registry; keyring-only; never persisted on keyring failure; config ACL-restricted. |
+| Config | Atomic writes (tmp + replace) under a lock; recursive default backfill; every known secret scrubbed before JSON. |
+| Web | SSRF policy blocks loopback/RFC1918/link-local/metadata for scrape/learn/browser navigation; redirects revalidated. |
+| Shell | Off by default; `deny` mode by default even when enabled; `argv` mode has no shell, confined cwd, scrubbed env, timeout/output caps. |
+| Updater | Only the exact signed `KAIROS-agent-bundle.zip`; **sha256** + Ed25519 verification; safe archive extraction with entry/size/ratio/link/ADS limits; explicit install confirmation. |
 | Release integrity | Bundles are signed with **Ed25519**; the updater verifies the detached `.sig` against an in-repo pinned public key (`kairos/release_pubkey.pem`) before extracting. |
 | Runtime bootstrap | Safe archive extraction; prefers trusted DLL sources. |
 | Collaboration | SSRF host policy (loopback/link-local/metadata blocked); frame caps; strict message schemas; rate limits; cert-expiry check. |

@@ -1,9 +1,74 @@
+import ipaddress
 import logging
+import socket
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
+
+METADATA_HOSTS = {"169.254.169.254", "metadata.google.internal"}
+
+
+class SSRFError(ValueError):
+    """Raised when a URL targets loopback, private, link-local or metadata space."""
+
+
+def _blocked(ip) -> bool:
+    return (ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_reserved
+            or ip.is_multicast or ip.is_unspecified)
+
+
+def validate_url(url: str, allow_private: bool = None) -> str:
+    """Validate an http(s) URL and reject non-public targets unless allowed.
+
+    DNS is resolved before the request. Redirects must be validated again by the
+    caller (``WebScraper`` does this for each hop).
+    """
+    url = str(url or "").strip()
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise SSRFError("URL must be http(s) with a host.")
+    if parsed.username or parsed.password:
+        raise SSRFError("URLs with credentials are not allowed.")
+
+    if allow_private is None:
+        try:
+            from kairos import config
+            allow_private = bool((config.load_config().get("web", {}) or {}).get(
+                "allow_private_targets", False))
+        except Exception:
+            allow_private = False
+    if allow_private:
+        return url
+
+    host = parsed.hostname.lower()
+    if host in ("localhost", "localhost.localdomain") or host.endswith(".localhost"):
+        raise SSRFError("Loopback targets are blocked.")
+    if host in METADATA_HOSTS:
+        raise SSRFError("Cloud metadata targets are blocked.")
+
+    try:
+        literal = ipaddress.ip_address(host)
+        addresses = [literal]
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80),
+                                       type=socket.SOCK_STREAM)
+        except OSError as e:
+            raise SSRFError(f"Could not resolve host: {e}") from e
+        addresses = []
+        for info in infos:
+            try:
+                addresses.append(ipaddress.ip_address(info[4][0].split("%", 1)[0]))
+            except ValueError:
+                continue
+    if not addresses:
+        raise SSRFError("Host resolved to no usable address.")
+    if any(_blocked(ip) for ip in addresses):
+        raise SSRFError("Private, loopback, link-local or metadata targets are blocked.")
+    return url
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -78,26 +143,50 @@ class WebSearcher:
 class WebScraper:
     """Fetch a page and extract clean text, with bot-filter mitigation."""
 
-    def __init__(self):
-        self.client = httpx.Client(timeout=30.0, follow_redirects=True)
+    def __init__(self, max_redirects: int = 5):
+        self.client = httpx.Client(timeout=30.0, follow_redirects=False)
+        self.max_redirects = max(1, int(max_redirects))
+
+    def _allow_private(self) -> bool:
+        try:
+            from kairos import config
+            return bool((config.load_config().get("web", {}) or {}).get(
+                "allow_private_targets", False))
+        except Exception:
+            return False
 
     def fetch(self, url: str) -> dict:
-        """GET a page, retrying with different browser headers on 403."""
+        """GET a page, revalidating every redirect and retrying 403s."""
         last_status = None
+        allow_private = self._allow_private()
         for headers in BROWSER_HEADER_VARIANTS:
-            resp = self.client.get(url, headers=headers)
-            last_status = resp.status_code
-            if resp.status_code == 403:
-                # Bot filter: try the next header variant before giving up.
+            current = url
+            for _ in range(self.max_redirects + 1):
+                validate_url(current, allow_private=allow_private)
+                resp = self.client.get(current, headers=headers)
+                last_status = resp.status_code
+                if resp.status_code == 403:
+                    # Bot filter: try the next header variant before giving up.
+                    break
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("location")
+                    if not location:
+                        raise RuntimeError("Redirect without a Location header.")
+                    current = urljoin(current, location)
+                    continue
+                resp.raise_for_status()
+                resp.encoding = resp.encoding or "utf-8"
+                soup = BeautifulSoup(resp.text, "html.parser")
+                for tag in soup(["script", "style", "noscript", "iframe",
+                                 "header", "footer", "nav"]):
+                    tag.decompose()
+                title = soup.title.get_text(strip=True) if soup.title else current
+                text = soup.get_text(separator="\n", strip=True)
+                return {"title": title, "text": text, "html": resp.text, "url": current}
+            else:
+                raise RuntimeError("Too many redirects.")
+            if last_status == 403:
                 continue
-            resp.raise_for_status()
-            resp.encoding = resp.encoding or "utf-8"
-            soup = BeautifulSoup(resp.text, "html.parser")
-            for tag in soup(["script", "style", "noscript", "iframe", "header", "footer", "nav"]):
-                tag.decompose()
-            title = soup.title.get_text(strip=True) if soup.title else url
-            text = soup.get_text(separator="\n", strip=True)
-            return {"title": title, "text": text, "html": resp.text}
 
         raise RuntimeError(
             f"Site returned {last_status} Forbidden (blocked). "

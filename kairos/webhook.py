@@ -66,6 +66,7 @@ class WebhookManager:
         self._server = None
         self._thread = None
         self._stop = threading.Event()
+        self._loopback = False
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -73,10 +74,15 @@ class WebhookManager:
     def start(self):
         host = self.cfg.get("host", "127.0.0.1")
         port = int(self.cfg.get("port", 8765))
-        if not _is_loopback(host) and not self.cfg.get("allow_public_bind"):
+        self._loopback = _is_loopback(host)
+        if not self._loopback and not self.cfg.get("allow_public_bind"):
             raise PermissionError(
                 "Refusing to bind the webhook endpoint to a non-loopback host "
                 "without webhook.allow_public_bind."
+            )
+        if not self._loopback and not (self.cfg.get("secret") or "").strip():
+            raise PermissionError(
+                "Refusing a non-loopback webhook bind without webhook.secret."
             )
         manager = self
 
@@ -161,8 +167,9 @@ class WebhookManager:
     def _authorized(self, headers, body: bytes) -> bool:
         secret = self._secret()
         if not secret:
-            # No secret configured: rely on the loopback-only bind restriction.
-            return True
+            # No secret configured: only a loopback bind is acceptable, and the
+            # public-bind guard in start() makes this unreachable otherwise.
+            return bool(self._loopback)
         token = headers.get("X-Kairos-Token", "")
         if token and hmac.compare_digest(token, secret):
             return True

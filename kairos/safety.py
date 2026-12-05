@@ -6,6 +6,7 @@ import hashlib
 import logging
 import os
 import re
+import stat
 import subprocess
 import sys
 import tarfile
@@ -13,6 +14,10 @@ import zipfile
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+MAX_ARCHIVE_ENTRIES = 10_000
+MAX_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
+MAX_COMPRESSION_RATIO = 100
 
 _ID_RE = re.compile(r"^[a-z0-9_]{1,40}$")
 _SECRET_RE = re.compile(
@@ -43,26 +48,79 @@ def _within(base: str, target: str) -> bool:
     return target == base or target.startswith(base + os.sep)
 
 
+def _safe_member_name(name: str) -> bool:
+    """Reject absolute paths, traversal, drive letters, UNC and NTFS ADS names."""
+    name = str(name or "")
+    if not name or "\x00" in name:
+        return False
+    normalized = name.replace("\\", "/")
+    if normalized.startswith("/") or normalized.startswith("//"):
+        return False
+    if re.match(r"^[A-Za-z]:", normalized):
+        return False
+    if ":" in normalized:
+        return False
+    parts = [p for p in normalized.split("/") if p not in ("", ".")]
+    return ".." not in parts
+
+
 def safe_extract(archive, dest):
-    """Extract a .zip/.tar(.gz) archive, rejecting path traversal and links."""
+    """Extract a .zip/.tar(.gz) archive with traversal, link and bomb limits."""
     archive = Path(archive)
     dest = Path(dest).resolve()
     dest.mkdir(parents=True, exist_ok=True)
     if archive.suffix.lower() == ".zip":
         with zipfile.ZipFile(archive) as z:
-            for name in z.namelist():
-                target = (dest / name).resolve()
+            infos = z.infolist()
+            if len(infos) > MAX_ARCHIVE_ENTRIES:
+                raise ValueError("Archive contains too many entries.")
+            seen = set()
+            total = 0
+            compressed = 0
+            for info in infos:
+                if not _safe_member_name(info.filename):
+                    raise ValueError(f"Unsafe path in archive: {info.filename}")
+                if info.filename in seen:
+                    raise ValueError(f"Duplicate entry in archive: {info.filename}")
+                seen.add(info.filename)
+                mode = (info.external_attr >> 16) & 0o170000
+                if stat.S_ISLNK(mode):
+                    raise ValueError(f"Archive contains a link: {info.filename}")
+                if not info.is_dir():
+                    total += max(0, int(info.file_size))
+                    compressed += max(0, int(info.compress_size))
+                target = (dest / info.filename).resolve()
                 if not _within(str(dest), str(target)):
-                    raise ValueError(f"Unsafe path in archive: {name}")
+                    raise ValueError(f"Unsafe path in archive: {info.filename}")
+            if total > MAX_UNCOMPRESSED_BYTES:
+                raise ValueError("Archive expands beyond the allowed size.")
+            if compressed and total / max(1, compressed) > MAX_COMPRESSION_RATIO:
+                raise ValueError("Archive compression ratio is suspiciously high.")
             z.extractall(dest)
         return dest
     with tarfile.open(archive) as t:
-        for member in t.getmembers():
+        members = t.getmembers()
+        if len(members) > MAX_ARCHIVE_ENTRIES:
+            raise ValueError("Archive contains too many entries.")
+        seen = set()
+        total = 0
+        for member in members:
+            if not _safe_member_name(member.name):
+                raise ValueError(f"Unsafe path in archive: {member.name}")
+            if member.name in seen:
+                raise ValueError(f"Duplicate entry in archive: {member.name}")
+            seen.add(member.name)
             target = (dest / member.name).resolve()
             if not _within(str(dest), str(target)):
                 raise ValueError(f"Unsafe path in archive: {member.name}")
             if member.issym() or member.islnk():
                 raise ValueError(f"Archive contains a link: {member.name}")
+            if member.isdev() or member.isfifo():
+                raise ValueError(f"Archive contains a special file: {member.name}")
+            if member.isfile():
+                total += max(0, int(member.size))
+        if total > MAX_UNCOMPRESSED_BYTES:
+            raise ValueError("Archive expands beyond the allowed size.")
         t.extractall(dest)
     return dest
 

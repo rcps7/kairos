@@ -33,6 +33,14 @@ from kairos import config
 logger = logging.getLogger(__name__)
 
 
+def _validate_navigation(url: str):
+    """Apply the same SSRF policy as the scraper to browser navigation."""
+    if url and str(url).lower().startswith(("http://", "https://")):
+        from kairos.web import validate_url
+        return validate_url(url)
+    return url
+
+
 def available() -> bool:
     return importlib.util.find_spec("playwright") is not None
 
@@ -48,6 +56,7 @@ def _browser_context():
 def fetch_text(url: str, timeout: float = 30.0, max_chars: int = 20000) -> str:
     if not available():
         raise RuntimeError("Playwright is not installed (pip install playwright).")
+    _validate_navigation(url)
     with _browser_context() as p:
         browser = p.chromium.launch(headless=True)
         try:
@@ -68,6 +77,7 @@ def _media_dir() -> Path:
 def screenshot(url: str, timeout: float = 30.0, save_dir: str = None) -> str:
     if not available():
         raise RuntimeError("Playwright is not installed (pip install playwright).")
+    _validate_navigation(url)
     out_dir = Path(save_dir) if save_dir else _media_dir()
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"page_{uuid.uuid4().hex}.png"
@@ -86,6 +96,7 @@ def run_actions(url: str, actions, timeout: float = 30.0, save_dir: str = None) 
     """Navigate and perform a list of actions (click/type/wait/text/screenshot)."""
     if not available():
         raise RuntimeError("Playwright is not installed (pip install playwright).")
+    _validate_navigation(url)
     out_dir = Path(save_dir) if save_dir else _media_dir()
     logs = []
     with _browser_context() as p:
@@ -476,6 +487,7 @@ def _click_text(page, text: str) -> str:
 def _dispatch(page, action: str, **p) -> str:
     a = (action or "").lower()
     url = p.get("url")
+    _validate_navigation(url)
     if url and a not in ("goto", "open", "navigate", "back", "forward", "reload",
                          "url", "current_url", "title", "tabs"):
         try:
@@ -636,6 +648,7 @@ def session_do(action: str, **params) -> str:
 
 def session_open(url: str = "") -> str:
     _require_session()
+    _validate_navigation(url)
     if not _session.is_running():
         _session.begin(url=url)
     return _session.call(lambda page: _dispatch(page, "goto", url=url))

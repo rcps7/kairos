@@ -32,8 +32,9 @@ HEADERS = {"User-Agent": "kairos-updater", "Accept": "application/vnd.github+jso
 # Android/iOS builds share the repository but must never be offered to the
 # desktop updater: they have no desktop ZIP asset and a different version line.
 MOBILE_TAG_RE = re.compile(r"-(?:android|ios)(?:[.\-]|$)", re.IGNORECASE)
-# The desktop bundle published by the release workflow.
-DESKTOP_ASSET_SUFFIX = ".zip"
+# The exact desktop bundle published by the release workflow. Never accept a
+# generic ZIP (or GitHub's source zipball) as an update.
+DESKTOP_ASSET_NAME = "KAIROS-agent-bundle.zip"
 
 
 # Program files copied during an update (never user data).
@@ -87,10 +88,10 @@ def is_mobile_tag(tag: str) -> bool:
 
 
 def _desktop_asset(assets) -> Optional[dict]:
-    """The desktop update bundle of a release, if it has one."""
+    """The signed desktop update bundle of a release, if it has one."""
     for asset in assets or []:
         name = str(asset.get("name", ""))
-        if name.lower().endswith(DESKTOP_ASSET_SUFFIX) and not is_mobile_tag(name):
+        if name.strip().lower() == DESKTOP_ASSET_NAME.lower():
             return asset
     return None
 

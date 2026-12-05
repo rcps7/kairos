@@ -71,17 +71,7 @@ def _resources():
 
 def _redacted_config() -> dict:
     from kairos import config
-    cfg = config.load_config()
-    cfg.pop("telegram_token", None)
-    for p in (cfg.get("llm_providers", {}) or {}).values():
-        p.pop("api_key", None)
-    (cfg.setdefault("webhook", {})).pop("secret", None)
-    (cfg.get("webhook", {}).get("outbound", {}) or {}).pop("secret", None)
-    (cfg.setdefault("git", {})).pop("token", None)
-    (cfg.get("mirofish", {})).pop("zep_api_key", None)
-    email = cfg.setdefault("email", {})
-    email.pop("password", None)
-    return cfg
+    return config.redacted_config()
 
 
 def _read_resource(uri: str):
