@@ -1,6 +1,6 @@
 # KAIROS for Android — Changelog
 
-## Unreleased
+## 0.16.7-android.3 (versionCode 5)
 
 - **full build only:** More → App update checks GitHub Releases, verifies the release SHA-256
   and the APK signing certificate, then opens the Android installer. The package ID and signing

@@ -1,0 +1,5 @@
+Full build: More > App update checks GitHub Releases, verifies the release checksum and signing
+certificate, then opens Android's installer. Updates install over the same package, keeping chats,
+memory, plans, settings and API keys. Downloaded update files are cleaned automatically; the old
+APK is replaced by Android. The fdroid build never self-updates and has no install-packages
+permission; F-Droid delivers its updates.

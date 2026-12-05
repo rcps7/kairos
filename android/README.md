@@ -137,7 +137,7 @@ property of the **remote protocol**, not of matching UI version numbers:
 - The current PC-remote client speaks protocol **v1** and is tested against the
   desktop remote server in `kairos/remote_api.py`.
 - The Android `versionName` uses the desktop base it was branched from
-  (`0.16.7-android.2`), so the two version strings are expected to differ.
+  (`0.16.7-android.3`), so the two version strings are expected to differ.
 - The pairing link, HKDF key derivation, AES-256-GCM envelope and test vector are
   shared with the desktop tests. The desktop may be newer or older than the app as
   long as the protocol handshake remains compatible.
