@@ -32,8 +32,8 @@ RepoType: git
 Repo: https://github.com/rcps7/kairos.git
 
 Builds:
-  - versionName: 0.16.7-android.1
-    versionCode: 3
+  - versionName: 0.16.7-android.2
+    versionCode: 4
     commit: de8959a9c49593e2c64952d812948a3e37be9ecb
     subdir: android
     gradle:
@@ -48,5 +48,5 @@ AllowedAPKSigningKeys: 7c6f186ea4be84fbec70c6ad6d42a19ced6536973e013f35d90bec89e
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9.]+-android\.[0-9]+$
-CurrentVersion: 0.16.7-android.1
-CurrentVersionCode: 3
+CurrentVersion: 0.16.7-android.2
+CurrentVersionCode: 4

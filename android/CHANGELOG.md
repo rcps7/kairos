@@ -1,6 +1,6 @@
 # KAIROS for Android — Changelog
 
-## Unreleased
+## 0.16.7-android.2 (versionCode 4)
 
 - Chat is now safe to clear while a reply is streaming; stale callbacks cannot overwrite a new
   conversation, and Clear is disabled while a turn is running.

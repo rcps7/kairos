@@ -1,0 +1,5 @@
+Chat can run on this phone or the paired PC. Remote Plan/Execute jobs show progress and can be
+cancelled. Faster, safer chat clearing; Plan/Execute turns survive restarts. Fixed input validation
+across providers, email, Telegram, Git and media-folder selection. Pairing links now open the app
+pre-filled. Stronger signed-release checks and a 320 dp layout test. Desktop remote compatibility is
+documented.
