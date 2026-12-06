@@ -63,6 +63,7 @@ Licensed under the **GNU General Public License v3.0 (GPLv3)**. **Developed by R
 | Git & version-control workflows (system `git`, confined, opt-in push/pull) | GUI / Telegram |
 | Webhooks — inbound triggers + outbound notifications (loopback `127.0.0.1:8765`) | HTTP / GUI / Telegram |
 | **Mobile & Remote** — pair the Android companion over the LAN, run jobs, plans and media transfer | `Edit → Mobile & Remote` |
+| **Mission Control** — live jobs, plans, scheduler, approvals, usage, health; durable job history | `Agent → Mission Control` |
 | Draw diagrams (SVG) & write documents to the Artifacts folder | GUI / Telegram |
 | **Browser Agent** — detect/choose a real browser, browse, fill forms, CAPTCHA assist, online design (EasyEDA) | GUI / Telegram |
 | MCP server — resources, prompts & tools over stdio | `python -m kairos.mcp_server` |
@@ -203,7 +204,7 @@ buttons**, and is divided into three panes:
 | **File** | New Session (`Ctrl+N`), Forget This Session…, Exit, Kill Switch (Emergency) |
 | **Edit** | LLM Providers, Storage Settings, Email Settings, Telegram Settings…, Peripheral Control, Retention (Delete Expired), Skills, Agent Character…, Knowledge Graph…, Pending Knowledge…, Git & Version Control…, Webhook…, Mobile & Remote… |
 | **Tools** | Predictive Engine, Browser Agent…, Drawings & Design… |
-| **Agent** | Settings…, Usage & Traces…, Plans & Tasks… |
+| **Agent** | Settings…, Usage & Traces…, Plans & Tasks…, Mission Control… |
 | **View** | Self-Repair…, Self-Reflect, Show Lessons, Refresh Status |
 | **Window** | Minimize, Maximize |
 | **Help** | About Kairos |
@@ -788,6 +789,43 @@ live under `%USERPROFILE%\.kairos\crashes`.
 
 ---
 
+## Mission Control & Health
+
+**Agent → Mission Control…** is the live operations dashboard:
+
+- **Overview** — version, uptime, queue depth, watchdog, remote API, graph,
+  disk space, usage and budget state.
+- **Jobs** — durable job records persisted to `%USERPROFILE%\.kairos\jobs.db`.
+  Jobs that were queued/running when KAIROS stopped are marked **interrupted** on
+  the next start. The current running job can be cancelled.
+- **Plans** — durable plan/step status.
+- **Scheduler** — interval tasks and last result.
+- **Approvals** — pending knowledge-graph proposals.
+- **Usage** — provider/model token rollups and recent traces.
+
+`KairosEngine.health()` provides the same data as a dictionary, and the webhook
+`GET /health` route returns that snapshot when the webhook endpoint is enabled.
+`python -m kairos.health` prints it directly.
+
+Budgets are configured under `agent.budgets`:
+
+```json
+{
+  "daily_tokens": 0,
+  "warn_at": 0.8,
+  "providers": {"deepseek": 50000},
+  "models": {"deepseek/deepseek-chat": 20000}
+}
+```
+
+`0` means unlimited. A warning is logged at `warn_at`; the call is hard-blocked
+at the effective limit for the active provider/model.
+
+Logs are JSON lines (secret-redacted, rotating) at
+`%USERPROFILE%\.kairos\logs\kairos.log`.
+
+---
+
 ## Predictive Engine
 
 KAIROS includes a prediction feature that turns seed material (news links, social
@@ -1163,6 +1201,12 @@ Location: `%USERPROFILE%\.kairos\config.json`
       "require_approval": true,
       "run_tests": true,
       "auto_rollback": true
+    },
+    "budgets": {
+      "daily_tokens": 0,
+      "warn_at": 0.8,
+      "providers": {},
+      "models": {}
     }
   },
   "watchdog": {
@@ -1235,6 +1279,7 @@ Location: `%USERPROFILE%\.kairos\config.json`
 - `agent.allow_shell` / `agent.shell_mode` — shell is off by default. Even with `allow_shell=true`, commands are refused unless `shell_mode` is explicitly `argv` (no shell, confined working directory, scrubbed environment) or `full` (platform shell).
 - `agent.context.*` — persistent conversation history: `enabled`, `persist`, `max_turns`, `max_chars`, optional `store_path`.
 - `agent.self_heal.*` — idle self-repair: `enabled` (off by default), `idle_minutes`, `daily_token_budget`, `max_proposals_per_day`, `allow_code_patches` (off by default), `require_approval`, `run_tests`, `auto_rollback`.
+- `agent.budgets.*` — global/per-provider/per-model daily token limits (`daily_tokens`, `providers`, `models`) and `warn_at`. `0` disables a limit.
 - `watchdog.*` — hidden watchdog auto-start and crash-restart policy (`auto_start`, `hidden`, `restart_on_crash`, `max_restarts_per_hour`, `log_path`).
 - `web.allow_private_targets` — SSRF policy for scrape/learn/browser navigation. `false` blocks loopback, RFC1918, link-local and cloud-metadata addresses; enable only for deliberate local development.
 - `git.*` — git integration (disabled by default); `git.token` is stored in the keyring (`git_token`).
@@ -1263,6 +1308,9 @@ kairos/
 │   ├── conversation.py         # persistent multi-turn chat history
 │   ├── faults.py               # Qt/thread crash containment + crash reports
 │   ├── self_heal.py            # idle repair proposals, approval, rollback
+│   ├── jobstore.py             # durable job metadata / interrupted recovery
+│   ├── health.py               # local health snapshot
+│   ├── log_setup.py            # JSON rotating redacted logs
 │   ├── characters.py           # Agent Character manager
 │   ├── characters_presets.py   # built-in character presets
 │   ├── watchdog.py             # watchdog / kill switch

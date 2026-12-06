@@ -27,6 +27,8 @@ from kairos.email_client import EmailClient
 from kairos.faults import KairosApplication, CrashReporter, install_exception_hooks
 from kairos.gui.main_window import KairosGUI
 from kairos.learning import ErrorMemory, reflect
+from kairos.jobstore import JobStore
+from kairos.log_setup import setup_logging
 from kairos.llm.client import LLMClient
 from kairos.media_downloader import MediaDownloader
 from kairos.peripherals.serial_manager import SerialManager
@@ -46,7 +48,6 @@ from kairos.watchdog import (HEARTBEAT_FILE, KILLSWITCH_FILE, PID_FILE,
                              TOKEN_FILE, ensure_running as ensure_watchdog)
 from kairos.web import WebSearcher, WebScraper, summarize_with_llm
 
-logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s', level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
@@ -106,6 +107,7 @@ class KairosEngine:
         # an MCP server process cannot clobber a running GUI instance's PID and
         # heartbeat (or double-run scheduled tasks / bind duplicate ports).
         self.headless = headless
+        self._started_at = time.time()
         try:
             from kairos.win_runtime import ensure_vc_runtime
             ensure_vc_runtime()
@@ -142,6 +144,11 @@ class KairosEngine:
         self.media = MediaStore(self.config["storage_root"])
         self.telegram = TelegramBot(self)
         self.learning = ErrorMemory()
+        self.job_store = JobStore()
+        try:
+            self.job_store.mark_interrupted()
+        except Exception:
+            logger.debug("Could not mark interrupted jobs.", exc_info=True)
         self.skills = SkillManager(
             self._skills_dir(),
             error_sink=lambda context, exc: self.record_error(context, exc))
@@ -267,6 +274,23 @@ class KairosEngine:
     def self_heal_proposals(self, limit: int = 50) -> list:
         return self.self_heal.store.list(limit) if self.self_heal else []
 
+    # ---- Mission Control / health ----
+    def health(self) -> dict:
+        from kairos.health import snapshot
+        return snapshot(self, jobs=getattr(self, "ui_jobs", None))
+
+    def jobs_snapshot(self, limit: int = 100) -> list:
+        try:
+            return self.job_store.list(limit)
+        except Exception:
+            return []
+
+    def clear_finished_jobs(self):
+        try:
+            self.job_store.clear_finished()
+        except Exception:
+            pass
+
     # ---- Watchdog / heartbeat ----
     def _write_pid(self):
         try:
@@ -311,9 +335,17 @@ class KairosEngine:
     def ask_llm(self, prompt: str, provider_id: str = None, system_prompt: str = None,
                 use_character: bool = True, with_tools: bool = False) -> str:
         try:
-            if self._budget_exceeded():
-                raise RuntimeError("Daily token budget exceeded (agent.budgets.daily_tokens). "
-                                   "Raise or disable the budget to continue.")
+            pid = provider_id or getattr(self.llm, "active_provider", None)
+            model = ((getattr(self.llm, "providers", {}) or {}).get(pid, {}) or {}).get("model")
+            bstat = self.budget_status(pid, model)
+            if bstat.get("blocked"):
+                raise RuntimeError(
+                    f"Token budget exceeded ({bstat.get('scope')}: "
+                    f"{bstat.get('used')}/{bstat.get('limit')}). "
+                    "Raise or disable the budget in Agent Settings.")
+            if bstat.get("warning"):
+                logger.warning("Token budget at %s/%s (%s).", bstat.get("used"),
+                               bstat.get("limit"), bstat.get("scope"))
             if use_character:
                 system_prompt = self.current_system_prompt(
                     system_prompt, with_tools=with_tools
@@ -341,21 +373,55 @@ class KairosEngine:
         except Exception:
             pass
 
-    def _budget_exceeded(self) -> bool:
+    def budget_status(self, provider_id: str = None, model: str = None) -> dict:
+        """Return the effective daily budget, usage and warning/blocked state."""
         try:
-            budget = int((self.config.get("agent", {}) or {}).get(
-                "budgets", {}).get("daily_tokens", 0) or 0)
-            if budget <= 0:
-                return False
-            return self.usage.summary(1).get("total_tokens", 0) >= budget
+            cfg = ((self.config.get("agent", {}) or {}).get("budgets", {}) or {})
+            global_limit = int(cfg.get("daily_tokens", 0) or 0)
+            limit, scope = global_limit, "global"
+            providers = cfg.get("providers") or {}
+            if provider_id and providers.get(provider_id):
+                p_limit = int(providers[provider_id] or 0)
+                if p_limit > 0 and (limit <= 0 or p_limit < limit):
+                    limit, scope = p_limit, f"provider:{provider_id}"
+            models = cfg.get("models") or {}
+            m_key = f"{provider_id}/{model}" if provider_id and model else (model or "")
+            if m_key and models.get(m_key):
+                m_limit = int(models[m_key] or 0)
+                if m_limit > 0 and (limit <= 0 or m_limit < limit):
+                    limit, scope = m_limit, f"model:{m_key}"
+            total_used = int(self.usage.tokens_for(None, None, days=1) or 0)
+            provider_used = int(self.usage.tokens_for(provider_id, None, days=1) or 0)
+            model_used = int(self.usage.tokens_for(provider_id, model, days=1) or 0)
+            if scope == "global":
+                used = total_used
+            elif scope.startswith("provider:"):
+                used = provider_used
+            else:
+                used = model_used
+            warn_at = float(cfg.get("warn_at", 0.8) or 0.8)
+            return {
+                "provider": provider_id, "model": model,
+                "used": used, "limit": limit, "scope": scope,
+                "percent": (used / limit) if limit > 0 else 0.0,
+                "warning": bool(limit > 0 and used >= limit * warn_at),
+                "blocked": bool(limit > 0 and used >= limit),
+            }
         except Exception:
-            return False
+            return {"used": 0, "limit": 0, "scope": "global", "percent": 0.0,
+                    "warning": False, "blocked": False}
+
+    def _budget_exceeded(self) -> bool:
+        return bool(self.budget_status().get("blocked"))
 
     def usage_summary(self, days: int = 30) -> dict:
         try:
-            return self.usage.summary(days)
+            summary = self.usage.summary(days)
+            summary["budgets"] = self.budget_status()
+            return summary
         except Exception:
-            return {"total_calls": 0, "total_tokens": 0, "by_provider": []}
+            return {"total_calls": 0, "total_tokens": 0, "by_provider": [],
+                    "by_model": [], "budgets": self.budget_status()}
 
     def generate_image(self, prompt: str) -> str:
         from kairos import imagegen
@@ -1302,7 +1368,14 @@ class KairosEngine:
                 except Exception:
                     pass
         if related:
-            recall = "\n".join(f"- {item['text'][:400]}" for item in related)
+            lines = []
+            for item in related:
+                line = f"- {str(item.get('text', ''))[:400]}"
+                title = item.get("title") or item.get("source") or "memory"
+                url = item.get("url")
+                line += f"\n  citation: {title}" + (f" <{url}>" if url else "")
+                lines.append(line)
+            recall = "\n".join(lines)
             sections.append(guardrails.wrap_untrusted("RETAINED MEMORY", recall))
         cfg = self._graph_cfg()
         if cfg.get("enabled", True) and cfg.get("use_in_chat", True):
@@ -2098,6 +2171,10 @@ class KairosEngine:
         self.web_search.close()
         self.web_scrape.close()
         self.learning.close()
+        try:
+            self.job_store.close()
+        except Exception:
+            pass
         self.usage.close()
         try:
             if self.conversations:
@@ -2388,6 +2465,7 @@ def has_llm_provider(cfg: dict) -> bool:
 
 
 def main():
+    setup_logging(quiet=(sys.stderr is None))
     try:
         from kairos.win_runtime import ensure_vc_runtime
         ensure_vc_runtime()

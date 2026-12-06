@@ -203,7 +203,7 @@ class RemoteServer:
             raise ValueError("remote.secret is not set; pair a phone first")
         self.key = derive_key(secret)
         self.kid = key_id(self.key)
-        self.queue = JobQueue()
+        self.queue = JobQueue(getattr(engine, "job_store", None))
         self.jobs = collections.OrderedDict()
         self._job_objs = {}
         self._jobs_lock = threading.Lock()

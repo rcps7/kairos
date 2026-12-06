@@ -132,7 +132,10 @@ DEFAULT_CONFIG = {
         },
         "skill_sandbox": "subprocess",
         "budgets": {
-            "daily_tokens": 0
+            "daily_tokens": 0,
+            "warn_at": 0.8,
+            "providers": {},
+            "models": {}
         },
         "image": {
             "enabled": False,

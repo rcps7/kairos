@@ -6,6 +6,11 @@ from pathlib import Path
 DB_PATH = Path.home() / ".kairos" / "knowledge.db"
 
 
+def _title_from(text: str) -> str:
+    first = str(text or "").strip().splitlines()[0] if str(text or "").strip() else ""
+    return first[:120]
+
+
 class KnowledgeStore:
     def __init__(self):
         DB_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -129,7 +134,9 @@ class KnowledgeStore:
         """Return related memories + knowledge documents for a query."""
         related = []
         for mid, content, created in self.search_memories(query, limit):
-            related.append({"kind": "memory", "id": mid, "text": content})
+            first = str(content or "").strip().splitlines()[0][:120]
+            related.append({"kind": "memory", "id": mid, "text": content,
+                            "source": "memory", "title": first, "url": None})
         docs = self.semantic_search(query, limit)
         if docs:
             ids = docs.get("ids", [[]])[0]
@@ -137,12 +144,15 @@ class KnowledgeStore:
             with self._lock:
                 for i, did in enumerate(ids):
                     cur = self.conn.cursor()
-                    cur.execute("SELECT summary FROM documents WHERE id = ?", (did,))
+                    cur.execute("SELECT summary, url FROM documents WHERE id = ?", (did,))
                     row = cur.fetchone()
                     meta = metas[i] if i < len(metas) else {}
-                    text = row[0] if row and row[0] else meta.get("summary", "")
+                    text = (row[0] if row and row[0] else meta.get("summary", "")) or ""
+                    url = (row[1] if row and len(row) > 1 else None) or meta.get("url")
                     if text:
-                        related.append({"kind": "document", "id": did, "text": text})
+                        title = meta.get("title") or _title_from(text) or url or "Library item"
+                        related.append({"kind": "document", "id": did, "text": text,
+                                        "source": "library", "title": title, "url": url})
         return related
 
 

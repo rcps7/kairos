@@ -55,6 +55,11 @@ class UsageStore:
                 "SELECT provider, COUNT(*), SUM(prompt_tokens), SUM(completion_tokens) "
                 "FROM usage WHERE ts >= ? GROUP BY provider ORDER BY 3 DESC", (cutoff,))
             rows = cur.fetchall()
+            cur.execute(
+                "SELECT provider, model, COUNT(*), SUM(prompt_tokens), "
+                "SUM(completion_tokens) FROM usage WHERE ts >= ? "
+                "GROUP BY provider, model ORDER BY 4 DESC", (cutoff,))
+            model_rows = cur.fetchall()
         total_calls = sum(r[1] or 0 for r in rows)
         total_pt = sum(r[2] or 0 for r in rows)
         total_ct = sum(r[3] or 0 for r in rows)
@@ -69,7 +74,29 @@ class UsageStore:
                  "completion_tokens": r[3] or 0}
                 for r in rows
             ],
+            "by_model": [
+                {"provider": r[0], "model": r[1], "calls": r[2],
+                 "prompt_tokens": r[3] or 0, "completion_tokens": r[4] or 0}
+                for r in model_rows
+            ],
         }
+
+    def tokens_for(self, provider: str = None, model: str = None, days: int = 1) -> int:
+        """Tokens used for a provider and/or model over a recent window."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        clauses = ["ts >= ?"]
+        params = [cutoff]
+        if provider:
+            clauses.append("provider = ?")
+            params.append(provider)
+        if model:
+            clauses.append("model = ?")
+            params.append(model)
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT SUM(prompt_tokens + completion_tokens) FROM usage WHERE "
+                + " AND ".join(clauses), params).fetchone()
+        return int((row or [0])[0] or 0)
 
     def recent(self, limit: int = 10) -> list:
         with self._lock:

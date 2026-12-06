@@ -105,8 +105,13 @@ class WebhookManager:
 
             def do_GET(self):
                 if self.path == "/health":
-                    from kairos import __version__
-                    self._send(200, {"ok": True, "service": "kairos", "version": __version__})
+                    try:
+                        from kairos.health import snapshot
+                        self._send(200, snapshot(manager.engine))
+                    except Exception:
+                        from kairos import __version__
+                        self._send(200, {"ok": True, "service": "kairos",
+                                         "version": __version__})
                 else:
                     self._send(404, {"error": "not found"})
 

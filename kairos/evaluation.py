@@ -213,6 +213,31 @@ def _check_continuity():
     assert config.DEFAULT_CONFIG["watchdog"]["restart_on_crash"] is True
 
 
+def _check_mission_control():
+    import tempfile
+    from pathlib import Path
+    from kairos import health
+    from kairos.jobstore import JobStore
+    from kairos.usage import UsageStore
+
+    d = Path(tempfile.mkdtemp(prefix="kairos_jobs_"))
+    store = JobStore(d / "jobs.db")
+    try:
+        store.upsert("j1", "chat", "running")
+        assert store.mark_interrupted() == 1
+        assert store.list()[0]["status"] == "interrupted"
+    finally:
+        store.close()
+    usage = UsageStore(d / "usage.db")
+    try:
+        usage.add("p", "m", 4, 2)
+        assert usage.summary(1)["by_model"][0]["model"] == "m"
+        assert usage.tokens_for("p", "m", 1) == 6
+    finally:
+        usage.close()
+    assert hasattr(health, "snapshot")
+
+
 def _check_self_heal():
     from kairos import config
     from kairos.self_heal import DEFAULT_PROTECTED, SelfHealService
@@ -259,6 +284,7 @@ CHECKS = [
     ("security hardening", _check_hardening),
     ("continuity & containment", _check_continuity),
     ("idle self-healing", _check_self_heal),
+    ("mission control", _check_mission_control),
 ]
 
 

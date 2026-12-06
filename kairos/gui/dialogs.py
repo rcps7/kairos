@@ -2155,11 +2155,18 @@ class UsageTracesDialog(QDialog):
 
     def _refresh(self):
         s = self.engine.usage_summary(30)
+        b = s.get("budgets") or {}
         lines = [f"Usage (30 days): {s.get('total_calls',0)} calls, "
-                 f"{s.get('total_tokens',0)} tokens", ""]
+                 f"{s.get('total_tokens',0)} tokens",
+                 f"Today budget: {b.get('used',0)}/{b.get('limit',0)} "
+                 f"({b.get('scope','global')}) warning={b.get('warning')} "
+                 f"blocked={b.get('blocked')}", ""]
         for p in s.get("by_provider", []):
             lines.append(f"  {p['provider']}: {p['calls']} calls, "
                          f"{p['prompt_tokens'] + p['completion_tokens']} tokens")
+        for m in s.get("by_model", []):
+            lines.append(f"    {m['provider']}/{m['model']}: {m['calls']} calls, "
+                         f"{m['prompt_tokens'] + m['completion_tokens']} tokens")
         lines.append("")
         lines.append("Recent spans:")
         try:
@@ -3300,6 +3307,154 @@ class SelfHealDialog(QDialog):
         for b in (self.analyze_btn, self.apply_btn, self.reject_btn,
                   self.defer_btn, self.rollback_btn, self.refresh_btn):
             b.setEnabled(not busy)
+
+
+class MissionControlDialog(QDialog):
+    """Live operations dashboard: jobs, plans, scheduler, approvals, usage, health."""
+
+    def __init__(self, engine, jobs=None, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.jobs = jobs
+        self.setWindowTitle("Mission Control")
+        self.setStyleSheet(_dialog_style())
+        self.resize(880, 680)
+        layout = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        self.overview = QTextBrowser()
+        self.jobs_view = QTextBrowser()
+        self.plans_view = QTextBrowser()
+        self.scheduler_view = QTextBrowser()
+        self.approvals_view = QTextBrowser()
+        self.usage_view = QTextBrowser()
+        for w in (self.overview, self.jobs_view, self.plans_view, self.scheduler_view,
+                  self.approvals_view, self.usage_view):
+            w.setStyleSheet(f"background-color: {BG_INPUT}; color: {TEXT};")
+        self.tabs.addTab(self.overview, "Overview")
+        self.tabs.addTab(self.jobs_view, "Jobs")
+        self.tabs.addTab(self.plans_view, "Plans")
+        self.tabs.addTab(self.scheduler_view, "Scheduler")
+        self.tabs.addTab(self.approvals_view, "Approvals")
+        self.tabs.addTab(self.usage_view, "Usage")
+        layout.addWidget(self.tabs, 1)
+        row = QHBoxLayout()
+        refresh = QPushButton("Refresh")
+        refresh.clicked.connect(self._refresh)
+        self.cancel_btn = QPushButton("Cancel selected job")
+        self.cancel_btn.clicked.connect(self._cancel_selected)
+        self.clear_btn = QPushButton("Clear finished jobs")
+        self.clear_btn.clicked.connect(self._clear_finished)
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        row.addWidget(refresh)
+        row.addWidget(self.cancel_btn)
+        row.addWidget(self.clear_btn)
+        row.addStretch()
+        row.addWidget(close)
+        layout.addLayout(row)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._refresh)
+        self._timer.start(3000)
+        self._refresh()
+
+    def _refresh(self):
+        try:
+            h = self.engine.health()
+        except Exception:
+            h = {}
+        q = h.get("queue", {})
+        usage = h.get("usage", {}) or {}
+        budgets = usage.get("budgets", {}) or {}
+        lines = [
+            f"KAIROS {h.get('version', '?')} · pid {h.get('pid', '?')} · "
+            f"uptime {h.get('uptime_seconds', 0)}s",
+            f"Queue: {q.get('pending', 0)} pending · busy={q.get('busy')}",
+            f"Watchdog: {h.get('watchdog')}",
+            f"Remote: {h.get('remote')}",
+            f"Graph: {h.get('graph')}",
+            f"Disk free: {h.get('disk', {}).get('free', 0)} bytes",
+            "",
+            f"Usage today: {usage.get('total_tokens', 0)} tokens",
+            f"Budget: {budgets.get('used', 0)}/{budgets.get('limit', 0)} "
+            f"({budgets.get('scope')}) warning={budgets.get('warning')} "
+            f"blocked={budgets.get('blocked')}",
+        ]
+        self.overview.setPlainText("\n".join(lines))
+
+        jlines = ["DURABLE JOB RECORDS", ""]
+        try:
+            for j in self.engine.jobs_snapshot(100):
+                jlines.append(f"[{j.get('status')}] {j.get('id')} {j.get('label')} "
+                              f"created={j.get('created')} detail={j.get('detail','')[:120]}")
+        except Exception as e:
+            jlines.append(f"(error: {e})")
+        if self.jobs is not None:
+            jlines.append(f"\nCurrent queue: {self.jobs.pending()} pending")
+        self.jobs_view.setPlainText("\n".join(jlines))
+
+        plines = ["PLANS", ""]
+        try:
+            for pid, goal, status, created in self.engine.plan_list(30):
+                plines.append(f"[{status}] {goal} ({pid})")
+        except Exception as e:
+            plines.append(f"(error: {e})")
+        self.plans_view.setPlainText("\n".join(plines))
+
+        slines = ["SCHEDULED TASKS", ""]
+        try:
+            for t in self.engine.list_scheduled_tasks():
+                slines.append(f"{t[1]} [{t[2]}] every {t[4]}s enabled={bool(t[6])} "
+                              f"last={(t[8] or '')[:120]}")
+        except Exception as e:
+            slines.append(f"(error: {e})")
+        self.scheduler_view.setPlainText("\n".join(slines))
+
+        alines = ["PENDING KNOWLEDGE / APPROVALS", ""]
+        try:
+            alines.append(f"Pending graph proposals: {self.engine.graph_pending_count()}")
+            for p in self.engine.list_pending_graph(30):
+                alines.append(f"- {p}")
+        except Exception as e:
+            alines.append(f"(error: {e})")
+        self.approvals_view.setPlainText("\n".join(alines))
+
+        ulines = ["USAGE & TRACES", ""]
+        try:
+            for p in usage.get("by_provider", []):
+                ulines.append(f"{p['provider']}: {p['calls']} calls, "
+                              f"{p['prompt_tokens'] + p['completion_tokens']} tokens")
+            for m in usage.get("by_model", []):
+                ulines.append(f"  {m['provider']}/{m['model']}: {m['calls']} calls, "
+                              f"{m['prompt_tokens'] + m['completion_tokens']} tokens")
+            ulines.append("")
+            for ts, source, prov, model, pt, ct, ms, ok in self.engine.tracing.recent(15):
+                ulines.append(f"{ts[:19]} {source} {prov}/{model} in={pt} out={ct} "
+                              f"{ms}ms {'ok' if ok else 'err'}")
+        except Exception as e:
+            ulines.append(f"(error: {e})")
+        self.usage_view.setPlainText("\n".join(ulines))
+
+    def _cancel_selected(self):
+        if self.jobs is None:
+            return
+        # The current job id is the only one the live queue can cancel safely.
+        try:
+            current = getattr(self.jobs, "_current", None)
+            if current is None:
+                QMessageBox.information(self, "Mission Control", "No running job.")
+                return
+            status = self.jobs.cancel(current.id)
+            QMessageBox.information(self, "Mission Control",
+                                    f"Cancellation: {status}")
+        except Exception as e:
+            QMessageBox.warning(self, "Mission Control", str(e))
+
+    def _clear_finished(self):
+        try:
+            self.engine.clear_finished_jobs()
+        except Exception as e:
+            QMessageBox.warning(self, "Mission Control", str(e))
+        self._refresh()
 
 
 class ArtifactsDialog(QDialog):

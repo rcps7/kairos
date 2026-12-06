@@ -71,7 +71,11 @@ class KairosGUI(QMainWindow):
         self._deep_timer = None
         self._thinking_elapsed = 0
         self.collab_windows = {}
-        self.jobs = JobQueue()
+        self.jobs = JobQueue(getattr(engine, "job_store", None))
+        try:
+            engine.ui_jobs = self.jobs
+        except Exception:
+            pass
         self._job_meta = {}
         self._job_seq = 0
         try:
@@ -213,6 +217,12 @@ class KairosGUI(QMainWindow):
 
     def open_usage_dialog(self):
         UsageTracesDialog(self.engine, self).exec()
+
+    def open_mission_control(self):
+        try:
+            MissionControlDialog(self.engine, jobs=self.jobs, parent=self).exec()
+        except Exception as e:
+            QMessageBox.warning(self, "Mission Control", str(e))
 
     def open_plans_dialog(self):
         PlansDialog(self.engine, self).exec()
@@ -408,6 +418,7 @@ class KairosGUI(QMainWindow):
         agent_menu.addAction("Settings\u2026", self.open_agent_settings)
         agent_menu.addAction("Usage & Traces\u2026", self.open_usage_dialog)
         agent_menu.addAction("Plans & Tasks\u2026", self.open_plans_dialog)
+        agent_menu.addAction("Mission Control\u2026", self.open_mission_control)
 
         view_menu = menubar.addMenu("&View")
         view_menu.addAction("Self-Repair\u2026", self.open_self_heal_dialog)

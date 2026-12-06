@@ -79,13 +79,21 @@ class Job:
 class JobQueue:
     """Serial FIFO runner for :class:`Job` objects."""
 
-    def __init__(self):
+    def __init__(self, store=None):
         self._queue = collections.deque()
         self._lock = threading.Lock()
         self._current = None
         self._thread = None
         self._idle = threading.Event()
         self._idle.set()
+        self.store = store
+
+    def _persist(self, job, status, detail=""):
+        if self.store:
+            try:
+                self.store.upsert(job.id, job.label, status, detail)
+            except Exception:
+                logger.debug("Job persistence failed", exc_info=True)
 
     # -- public API -----------------------------------------------------
     def submit(self, job: Job) -> str:
@@ -94,6 +102,7 @@ class JobQueue:
             self._queue.append(job)
             self._idle.clear()
             start = self._current is None
+        self._persist(job, "queued")
         if start:
             self._start_next()
         return job.id
@@ -117,11 +126,13 @@ class JobQueue:
         with self._lock:
             if self._current is not None and self._current.id == job_id:
                 self._current.cancel()
+                self._persist(self._current, "cancelling")
                 return "running"
             for idx, job in enumerate(self._queue):
                 if job.id == job_id:
                     del self._queue[idx]
                     job.cancel()
+                    self._persist(job, "cancelled")
                     if not self._queue and self._current is None:
                         self._idle.set()
                     return "queued"
@@ -147,17 +158,22 @@ class JobQueue:
     def _run_job(self, job: Job):
         try:
             if job.cancelled():
+                self._persist(job, "cancelled")
                 _safe_callback(job.on_cancel, job.id)
                 return
+            self._persist(job, "running")
             _safe_callback(job.on_start, job.id)
             result = job.run(job.emit_chunk, job.emit_progress)
             if (job.cancelled() and job.on_cancel
                     and not (isinstance(result, dict) and result.get("cancelled"))):
+                self._persist(job, "cancelled")
                 _safe_callback(job.on_cancel, job.id)
             else:
+                self._persist(job, "done", str(result)[:500] if result is not None else "")
                 _safe_callback(job.on_done, job.id, result)
         except Exception as exc:  # noqa: BLE001 - surfaced to the caller's handler
             logger.exception("Job '%s' failed", job.label)
+            self._persist(job, "error", str(exc)[:500])
             _safe_callback(job.on_error, job.id, exc)
         finally:
             with self._lock:
