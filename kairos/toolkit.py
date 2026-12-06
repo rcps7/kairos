@@ -147,6 +147,12 @@ TOOL_SCHEMAS = [
         {"goal": {"type": "string"}, "url": {"type": "string"}}, ["goal"]),
     _fn("browser_captcha", "Detect CAPTCHA widgets on the current page.",
         {}, []),
+    _fn("describe_tool", "Return the full schema for a toolkit tool by name.",
+        {"name": {"type": "string"}}, ["name"]),
+    _fn("describe_skill", "Return the description and invocation for a skill.",
+        {"name": {"type": "string"}}, ["name"]),
+    _fn("run_skill", "Run an installed Kairos skill by name.",
+        {"name": {"type": "string"}, "args": {"type": "object"}}, ["name"]),
 ]
 
 _CAP = {
@@ -196,6 +202,9 @@ _CAP = {
     "browser_form": "browser_control",
     "browser_design": "browser_control",
     "browser_captcha": None,
+    "describe_tool": None,
+    "describe_skill": None,
+    "run_skill": "skills_run",
 }
 
 
@@ -477,4 +486,16 @@ def execute(engine, name: str, args: dict) -> str:
     if name == "browser_captcha":
         from kairos import browser
         return str(browser.session_detect_captcha())
+    if name == "describe_tool":
+        target = str(args.get("name") or "")
+        for t in TOOL_SCHEMAS:
+            f = t.get("function", {})
+            if f.get("name") == target:
+                return json.dumps(f, indent=2)
+        raise ValueError(f"Unknown tool '{target}'.")
+    if name == "describe_skill":
+        return json.dumps(engine.describe_skill(str(args.get("name") or "")), indent=2)
+    if name == "run_skill":
+        return str(engine.run_skill(str(args.get("name") or ""),
+                                    **(args.get("args") or {})))
     raise PermissionError(f"Unknown or disallowed tool '{name}'.")

@@ -826,6 +826,47 @@ Logs are JSON lines (secret-redacted, rotating) at
 
 ---
 
+## Progressive Skill & Tool Disclosure
+
+To keep prompts compact, KAIROS does not load every skill or tool schema up front.
+
+- The system prompt contains a **skill index**: skill names plus one-line purposes,
+  capped by `agent.skill_index_limit`.
+- Full skill details are loaded on demand with:
+  `<tool name="describe_skill">{"name":"skill_name"}</tool>`.
+- The selected skill is then invoked with:
+  `<tool name="run_skill">{"name":"skill_name","args":{}}</tool>` (gated by `skills_run`).
+- Execute-mode tool listings are compact; full argument schemas are loaded with:
+  `<tool name="describe_tool">{"name":"tool_name"}</tool>`.
+- `describe_tool` and `describe_skill` are read-only and do not expose secrets or
+  user data.
+- Disable the compact index with `agent.progressive_disclosure: false` if you
+  prefer the older full listings.
+
+## Planner / Executor Model Routing
+
+KAIROS can use different providers or models for planning and execution:
+
+```json
+{
+  "agent": {
+    "routing": {
+      "enabled": true,
+      "planner": {"provider": "deepseek", "model": "deepseek-chat"},
+      "executor": {"provider": "openai", "model": "gpt-4o-mini"}
+    }
+  }
+}
+```
+
+- `planner` is used for plan decomposition.
+- `executor` is used for each Execute-mode step and tool loop.
+- Empty provider/model values fall back to the active provider and its configured model.
+- Configure it in **Agent → Settings… → Planner / Executor routing**.
+- The routing controls are off by default.
+
+---
+
 ## Predictive Engine
 
 KAIROS includes a prediction feature that turns seed material (news links, social
@@ -1207,6 +1248,13 @@ Location: `%USERPROFILE%\.kairos\config.json`
       "warn_at": 0.8,
       "providers": {},
       "models": {}
+    },
+    "progressive_disclosure": true,
+    "skill_index_limit": 30,
+    "routing": {
+      "enabled": false,
+      "planner": {"provider": null, "model": null},
+      "executor": {"provider": null, "model": null}
     }
   },
   "watchdog": {
@@ -1280,6 +1328,8 @@ Location: `%USERPROFILE%\.kairos\config.json`
 - `agent.context.*` — persistent conversation history: `enabled`, `persist`, `max_turns`, `max_chars`, optional `store_path`.
 - `agent.self_heal.*` — idle self-repair: `enabled` (off by default), `idle_minutes`, `daily_token_budget`, `max_proposals_per_day`, `allow_code_patches` (off by default), `require_approval`, `run_tests`, `auto_rollback`.
 - `agent.budgets.*` — global/per-provider/per-model daily token limits (`daily_tokens`, `providers`, `models`) and `warn_at`. `0` disables a limit.
+- `agent.progressive_disclosure` / `agent.skill_index_limit` — compact skill/tool index and on-demand schema disclosure.
+- `agent.routing.*` — optional planner/executor provider and model overrides (`enabled`, `planner`, `executor`).
 - `watchdog.*` — hidden watchdog auto-start and crash-restart policy (`auto_start`, `hidden`, `restart_on_crash`, `max_restarts_per_hour`, `log_path`).
 - `web.allow_private_targets` — SSRF policy for scrape/learn/browser navigation. `false` blocks loopback, RFC1918, link-local and cloud-metadata addresses; enable only for deliberate local development.
 - `git.*` — git integration (disabled by default); `git.token` is stored in the keyring (`git_token`).

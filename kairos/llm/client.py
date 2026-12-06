@@ -112,7 +112,7 @@ class LLMClient:
         self.active_provider = cfg.get("active_llm")
         return True
 
-    def generate(self, user_prompt: str, system_prompt: str = "You are a helpful assistant.", provider_id: str = None) -> str:
+    def generate(self, user_prompt: str, system_prompt: str = "You are a helpful assistant.", provider_id: str = None, model: str = None) -> str:
         pid = provider_id or self.active_provider
         p = self.providers.get(pid)
         if not p:
@@ -125,7 +125,7 @@ class LLMClient:
             "Content-Type": "application/json"
         }
         payload = {
-            "model": p.get("model"),
+            "model": model or p.get("model"),
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt}
@@ -143,7 +143,7 @@ class LLMClient:
             ct = int(u.get("completion_tokens") or 0)
             self._usage_local.last_usage = {
                 "provider": pid,
-                "model": p.get("model"),
+                "model": model or p.get("model"),
                 "prompt_tokens": pt or max(1, (len(user_prompt) + len(system_prompt)) // 4),
                 "completion_tokens": ct or max(1, len(content or "") // 4),
             }
@@ -151,7 +151,7 @@ class LLMClient:
             self._usage_local.last_usage = None
         return content
 
-    def generate_with_images(self, user_prompt: str, image_paths, system_prompt: str = "You are a helpful assistant.", provider_id: str = None) -> str:
+    def generate_with_images(self, user_prompt: str, image_paths, system_prompt: str = "You are a helpful assistant.", provider_id: str = None, model: str = None) -> str:
         """Send a text prompt plus one or more images (OpenAI-compatible format)."""
         pid = provider_id or self.active_provider
         p = self.providers.get(pid)
@@ -177,7 +177,7 @@ class LLMClient:
             "Content-Type": "application/json"
         }
         payload = {
-            "model": p.get("model"),
+            "model": model or p.get("model"),
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": content},
@@ -189,7 +189,7 @@ class LLMClient:
         data = resp.json()
         return data.get("choices", [{}])[0].get("message", {}).get("content", "")
 
-    def generate_messages(self, messages, tools=None, provider_id=None):
+    def generate_messages(self, messages, tools=None, provider_id=None, model=None):
         """Low-level chat with an explicit message list; supports native tools."""
         pid = provider_id or self.active_provider
         p = self.providers.get(pid)
@@ -198,7 +198,7 @@ class LLMClient:
         if not p.get("api_key"):
             raise RuntimeError(f"API key missing for provider '{pid}'.")
         headers = {"Authorization": f"Bearer {p['api_key']}", "Content-Type": "application/json"}
-        payload = {"model": p.get("model"), "messages": messages}
+        payload = {"model": model or p.get("model"), "messages": messages}
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
@@ -210,7 +210,7 @@ class LLMClient:
         try:
             u = data.get("usage") or {}
             self._usage_local.last_usage = {
-                "provider": pid, "model": p.get("model"),
+                "provider": pid, "model": model or p.get("model"),
                 "prompt_tokens": int(u.get("prompt_tokens") or 0) or 1,
                 "completion_tokens": int(u.get("completion_tokens") or 0) or 1,
             }
@@ -219,7 +219,7 @@ class LLMClient:
         return data.get("choices", [{}])[0].get("message", {}) or {}
 
     def stream_text(self, user_prompt: str, system_prompt: str = "You are a helpful assistant.",
-                    provider_id: str = None):
+                    provider_id: str = None, model: str = None):
         """Yield text deltas from an SSE chat stream (OpenAI-compatible)."""
         pid = provider_id or self.active_provider
         p = self.providers.get(pid)
@@ -229,7 +229,7 @@ class LLMClient:
             raise RuntimeError(f"API key missing for provider '{pid}'.")
         headers = {"Authorization": f"Bearer {p['api_key']}", "Content-Type": "application/json"}
         payload = {
-            "model": p.get("model"),
+            "model": model or p.get("model"),
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -254,7 +254,7 @@ class LLMClient:
                 u = obj.get("usage")
                 if u:
                     self._usage_local.last_usage = {
-                        "provider": pid, "model": p.get("model"),
+                        "provider": pid, "model": model or p.get("model"),
                         "prompt_tokens": int(u.get("prompt_tokens") or 0) or 1,
                         "completion_tokens": int(u.get("completion_tokens") or 0) or 1,
                     }

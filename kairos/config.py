@@ -94,6 +94,8 @@ DEFAULT_CONFIG = {
         "native_tools": False,
         "streaming": True,
         "mode": "chat",
+        "progressive_disclosure": True,
+        "skill_index_limit": 30,
         "file_root": None,
         "allow_file_write": True,
         "allow_shell": False,
@@ -136,6 +138,11 @@ DEFAULT_CONFIG = {
             "warn_at": 0.8,
             "providers": {},
             "models": {}
+        },
+        "routing": {
+            "enabled": False,
+            "planner": {"provider": None, "model": None},
+            "executor": {"provider": None, "model": None}
         },
         "image": {
             "enabled": False,

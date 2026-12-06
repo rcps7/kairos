@@ -333,11 +333,13 @@ class KairosEngine:
 
     # ---- LLM ----
     def ask_llm(self, prompt: str, provider_id: str = None, system_prompt: str = None,
-                use_character: bool = True, with_tools: bool = False) -> str:
+                use_character: bool = True, with_tools: bool = False,
+                model: str = None) -> str:
         try:
             pid = provider_id or getattr(self.llm, "active_provider", None)
-            model = ((getattr(self.llm, "providers", {}) or {}).get(pid, {}) or {}).get("model")
-            bstat = self.budget_status(pid, model)
+            route_model = model or ((getattr(self.llm, "providers", {}) or {})
+                                    .get(pid, {}) or {}).get("model")
+            bstat = self.budget_status(pid, route_model)
             if bstat.get("blocked"):
                 raise RuntimeError(
                     f"Token budget exceeded ({bstat.get('scope')}: "
@@ -352,8 +354,10 @@ class KairosEngine:
                 )
             with self._llm_gate:
                 result = (
-                    self.llm.generate(prompt, system_prompt=system_prompt, provider_id=provider_id)
-                    if system_prompt else self.llm.generate(prompt, provider_id=provider_id)
+                    self.llm.generate(prompt, system_prompt=system_prompt,
+                                      provider_id=provider_id, model=model)
+                    if system_prompt else self.llm.generate(
+                        prompt, provider_id=provider_id, model=model)
                 )
                 self._record_usage("chat")
                 return result
@@ -624,6 +628,19 @@ class KairosEngine:
         parts = [base]
         if with_tools:
             parts.append(build_tool_protocol(self.characters.capabilities()))
+        try:
+            index = self.skill_index()
+        except Exception:
+            index = []
+        if index:
+            lines = [
+                "SKILL INDEX (compact; only names and one-line purposes are loaded).",
+                "Request details only when needed with "
+                '<tool name="describe_skill">{"name":"skill_name"}</tool>.',
+            ]
+            for s in index:
+                lines.append(f"- {s['name']}: {s['description']}")
+            parts.append("\n".join(lines))
         if extra:
             parts.append(extra)
         parts.append(guardrails.guardrail_note())
@@ -1167,7 +1184,8 @@ class KairosEngine:
                 self.spawn_graph_extract(prompt, source="chat", kind="chat")
 
     def _tool_loop(self, conversation: str, progress=None, full_tools: bool = False,
-                   cancel_event=None) -> str:
+                   cancel_event=None, provider_id: str = None,
+                   model: str = None) -> str:
         """Run the provider-agnostic tool loop and return the final answer text.
 
         With ``full_tools`` the model is also offered the full toolkit (git,
@@ -1179,9 +1197,12 @@ class KairosEngine:
             if cancel_event is not None and cancel_event.is_set():
                 return "(cancelled)"
             if full_tools:
-                reply = self.ask_llm(conversation, system_prompt=self._agent_tool_protocol())
+                reply = self.ask_llm(conversation,
+                                     system_prompt=self._agent_tool_protocol(),
+                                     provider_id=provider_id, model=model)
             else:
-                reply = self.ask_llm(conversation, with_tools=True)
+                reply = self.ask_llm(conversation, with_tools=True,
+                                     provider_id=provider_id, model=model)
             clean, calls = parse_tool_calls(reply)
             if not calls:
                 return clean or reply
@@ -1443,16 +1464,16 @@ class KairosEngine:
         lines = []
         for t in tools:
             f = t.get("function", {})
-            props = (f.get("parameters", {}) or {}).get("properties", {}) or {}
-            lines.append(f"  - {f.get('name','')}({', '.join(props.keys())}): "
-                         f"{(f.get('description') or '')[:110]}")
+            lines.append(f"  - {f.get('name','')}: "
+                         f"{(f.get('description') or '')[:90]}")
         advanced = (
             "ADVANCED TOOL PROTOCOL\n"
             "The host executes tools; you never run them. To use any tool, end "
             "your turn with one or more blocks and nothing else:\n"
             '  <tool name="TOOL_NAME">{"arg": "value"}</tool>\n'
-            "Arguments are a JSON object using exactly the parameter names below.\n"
-            "Available tools:\n" + "\n".join(lines)
+            "Only compact summaries are loaded. Before using an unfamiliar tool, "
+            'call <tool name="describe_tool">{"name":"TOOL_NAME"}</tool> to get its '
+            "full parameter schema. Available tools:\n" + "\n".join(lines)
         )
         return f"{base}\n\n{advanced}"
 
@@ -1571,12 +1592,23 @@ class KairosEngine:
         return {"mode": "execute", "plan_id": plan_id, "steps": steps,
                 "text": f"Executed plan ({plan_id}):\n\n{final}"}
 
+    def role_route(self, role: str) -> dict:
+        """Return provider/model overrides for planner/executor routing."""
+        routing = ((self.config.get("agent", {}) or {}).get("routing", {}) or {})
+        if not routing.get("enabled", False):
+            return {"provider": None, "model": None}
+        route = routing.get(role, {}) or {}
+        return {"provider": route.get("provider") or None,
+                "model": route.get("model") or None}
+
     def _decompose(self, goal: str, context: str = "") -> list:
         from kairos.planner import PLANNER_SYSTEM, plan_prompt
         _begin_engine_activity(self)
         try:
+            route = self.role_route("planner")
             raw = self.ask_llm(plan_prompt(goal, context), system_prompt=PLANNER_SYSTEM,
-                               use_character=False)
+                               use_character=False, provider_id=route["provider"],
+                               model=route["model"])
         except Exception as e:
             self.record_error("agent.plan", e)
             return [f"Complete the goal: {goal}"]
@@ -1601,8 +1633,11 @@ class KairosEngine:
                 "concrete result.")
         _begin_engine_activity(self)
         try:
+            route = self.role_route("executor")
             return self._tool_loop(conv, progress=progress, full_tools=True,
-                                   cancel_event=cancel_event)
+                                   cancel_event=cancel_event,
+                                   provider_id=route["provider"],
+                                   model=route["model"])
         finally:
             _end_engine_activity(self)
 
@@ -1886,6 +1921,15 @@ class KairosEngine:
     # ---- Skills ----
     def list_skills(self) -> list:
         return self.skills.list_skills()
+
+    def skill_index(self, limit: int = 30) -> list:
+        cfg = (self.config.get("agent", {}) or {})
+        if not cfg.get("progressive_disclosure", True):
+            return []
+        return self.skills.index(limit=int(cfg.get("skill_index_limit", limit) or limit))
+
+    def describe_skill(self, name: str) -> dict:
+        return self.skills.describe(name)
 
     def run_skill(self, name: str, **kwargs):
         self.require("skills_run")

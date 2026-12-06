@@ -213,6 +213,20 @@ def _check_continuity():
     assert config.DEFAULT_CONFIG["watchdog"]["restart_on_crash"] is True
 
 
+def _check_progressive_disclosure():
+    from kairos import config, toolkit
+    from kairos.skills import SkillManager
+    import tempfile
+    mgr = SkillManager(tempfile.mkdtemp(prefix="kairos_skills_"))
+    assert mgr.index(5) == []
+    names = [t["function"]["name"] for t in toolkit.TOOL_SCHEMAS]
+    assert "describe_tool" in names and "describe_skill" in names
+    assert "run_skill" in names
+    assert config.DEFAULT_CONFIG["agent"]["progressive_disclosure"] is True
+    routing = config.DEFAULT_CONFIG["agent"]["routing"]
+    assert routing["enabled"] is False and "planner" in routing and "executor" in routing
+
+
 def _check_mission_control():
     import tempfile
     from pathlib import Path
@@ -285,6 +299,7 @@ CHECKS = [
     ("continuity & containment", _check_continuity),
     ("idle self-healing", _check_self_heal),
     ("mission control", _check_mission_control),
+    ("progressive disclosure & routing", _check_progressive_disclosure),
 ]
 
 

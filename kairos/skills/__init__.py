@@ -63,6 +63,22 @@ class SkillManager:
     def list_skills(self) -> list:
         return [{"name": s.name, "description": s.description} for s in self.skills.values()]
 
+    def index(self, limit: int = 30) -> list:
+        """Compact one-line skill index for progressive disclosure."""
+        out = []
+        for s in self.skills.values():
+            desc = " ".join(str(s.description or "").split())
+            out.append({"name": s.name, "description": desc[:120]})
+        return out[:max(1, int(limit))]
+
+    def describe(self, name: str) -> dict:
+        s = self.skills.get(name)
+        if not s:
+            return {"ok": False, "error": f"Skill '{name}' not found."}
+        return {"ok": True, "name": s.name, "description": s.description,
+                "uses_ui": bool(getattr(s, "uses_ui", False)),
+                "invoke": f'<tool name="run_skill">{{"name":"{s.name}"}}</tool>'}
+
     def list_files(self) -> list:
         """Return a list of skill source files on disk."""
         files = []

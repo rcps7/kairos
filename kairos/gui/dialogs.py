@@ -2006,6 +2006,35 @@ class AgentSettingsDialog(QDialog):
         bf.addRow("Daily token budget (0=off):", self.daily_tokens)
         layout.addWidget(base)
 
+        routing = QGroupBox("Planner / Executor routing")
+        rf = QFormLayout(routing)
+        rcfg = agent.get("routing", {}) or {}
+        self.routing_enabled = QCheckBox("Route planning and execution separately")
+        self.routing_enabled.setChecked(bool(rcfg.get("enabled", False)))
+        providers = [""] + list(getattr(engine.llm, "list_providers", lambda: [])())
+        self.planner_provider = QComboBox()
+        self.executor_provider = QComboBox()
+        for pid in providers:
+            label = pid or "Active provider"
+            self.planner_provider.addItem(label, pid)
+            self.executor_provider.addItem(label, pid)
+        planner = rcfg.get("planner", {}) or {}
+        executor = rcfg.get("executor", {}) or {}
+        self.planner_provider.setCurrentIndex(
+            max(0, self.planner_provider.findData(planner.get("provider") or "")))
+        self.executor_provider.setCurrentIndex(
+            max(0, self.executor_provider.findData(executor.get("provider") or "")))
+        self.planner_model = QLineEdit(planner.get("model") or "")
+        self.executor_model = QLineEdit(executor.get("model") or "")
+        self.planner_model.setPlaceholderText("optional model override")
+        self.executor_model.setPlaceholderText("optional model override")
+        rf.addRow(self.routing_enabled)
+        rf.addRow("Planner provider:", self.planner_provider)
+        rf.addRow("Planner model:", self.planner_model)
+        rf.addRow("Executor provider:", self.executor_provider)
+        rf.addRow("Executor model:", self.executor_model)
+        layout.addWidget(routing)
+
         mcp = QGroupBox("MCP")
         mf = QVBoxLayout(mcp)
         self.mcp_enabled = QCheckBox("Enable MCP client (connect to external MCP servers)")
@@ -2096,6 +2125,17 @@ class AgentSettingsDialog(QDialog):
             a["skill_sandbox"] = schedule
             a["file_root"] = self.file_root.text().strip() or None
             a.setdefault("budgets", {})["daily_tokens"] = budget
+            a["routing"] = {
+                "enabled": self.routing_enabled.isChecked(),
+                "planner": {
+                    "provider": self.planner_provider.currentData() or None,
+                    "model": self.planner_model.text().strip() or None,
+                },
+                "executor": {
+                    "provider": self.executor_provider.currentData() or None,
+                    "model": self.executor_model.text().strip() or None,
+                },
+            }
             a.setdefault("image", {})
             a["image"]["enabled"] = self.img_enabled.isChecked()
             a["image"]["api_url"] = self.img_url.text().strip()
