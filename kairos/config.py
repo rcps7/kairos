@@ -107,6 +107,29 @@ DEFAULT_CONFIG = {
             "max_chars": 6000,
             "store_path": None
         },
+        "self_heal": {
+            "enabled": False,
+            "mode": "propose",
+            "idle_minutes": 10,
+            "daily_token_budget": 20000,
+            "max_proposals_per_day": 3,
+            "triage_model": None,
+            "repair_model": None,
+            "allow_code_patches": False,
+            "require_approval": True,
+            "run_tests": True,
+            "auto_rollback": True,
+            "protected_paths": [
+                "kairos/config.py",
+                "kairos/safety.py",
+                "kairos/watchdog.py",
+                "kairos/remote_api.py",
+                "kairos/webhook.py",
+                "kairos/release_signing.py",
+                "kairos/updater.py",
+                "kairos/secrets.py"
+            ]
+        },
         "skill_sandbox": "subprocess",
         "budgets": {
             "daily_tokens": 0

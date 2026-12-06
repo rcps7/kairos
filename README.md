@@ -204,7 +204,7 @@ buttons**, and is divided into three panes:
 | **Edit** | LLM Providers, Storage Settings, Email Settings, Telegram Settings…, Peripheral Control, Retention (Delete Expired), Skills, Agent Character…, Knowledge Graph…, Pending Knowledge…, Git & Version Control…, Webhook…, Mobile & Remote… |
 | **Tools** | Predictive Engine, Browser Agent…, Drawings & Design… |
 | **Agent** | Settings…, Usage & Traces…, Plans & Tasks… |
-| **View** | Self-Reflect, Show Lessons, Refresh Status |
+| **View** | Self-Repair…, Self-Reflect, Show Lessons, Refresh Status |
 | **Window** | Minimize, Maximize |
 | **Help** | About Kairos |
 
@@ -256,6 +256,7 @@ LLM provider.
 | `/graphdel <id>` | Delete a graph entity |
 | `/reflect` | Analyze recent errors and store a lesson |
 | `/lessons` | Show lessons learned |
+| `/selfheal status\|on\|off` | Self-healing status or policy toggle (code approval is GUI-only) |
 | `/ports` | List serial ports |
 | `/open <port> [baud]` | Open a serial port |
 | `/send <port> <text>` | Write data to a port |
@@ -763,6 +764,30 @@ KAIROS maintains a persistent error log and learns from its mistakes.
 
 ---
 
+## Idle Self-Healing
+
+KAIROS can analyse recurring errors while idle and propose a repair, but it
+never modifies code automatically.
+
+- **Off by default.** Enable it in **View → Self-Repair…** or `/selfheal on`.
+- **Idle-only.** It waits until no chat, job, scheduler, tool or LLM call is
+  active and the configured idle period has passed.
+- **Budgeted.** Daily token budget and maximum proposals per day are enforced
+  before any LLM call.
+- **Explicit approval.** The GUI shows the diagnosis, affected files, edits,
+  tests, risk and rollback. Code changes require `allow_code_patches` **and**
+  a GUI approval.
+- **Validated before applying.** Files are backed up, changes are compiled,
+  `python -m kairos.evaluation` runs, and proposed tests run. A failed check
+  automatically restores the backups.
+- **Telegram is status/config only:** `/selfheal status|on|off`. Code approval
+  is never available over Telegram.
+
+Proposals and backups live under `%USERPROFILE%\.kairos\self_heal`. Crash reports
+live under `%USERPROFILE%\.kairos\crashes`.
+
+---
+
 ## Predictive Engine
 
 KAIROS includes a prediction feature that turns seed material (news links, social
@@ -1125,6 +1150,19 @@ Location: `%USERPROFILE%\.kairos\config.json`
       "max_turns": 20,
       "max_chars": 6000,
       "store_path": null
+    },
+    "self_heal": {
+      "enabled": false,
+      "mode": "propose",
+      "idle_minutes": 10,
+      "daily_token_budget": 20000,
+      "max_proposals_per_day": 3,
+      "triage_model": null,
+      "repair_model": null,
+      "allow_code_patches": false,
+      "require_approval": true,
+      "run_tests": true,
+      "auto_rollback": true
     }
   },
   "watchdog": {
@@ -1196,6 +1234,7 @@ Location: `%USERPROFILE%\.kairos\config.json`
 - `agent.mode` — default chat mode: `chat`, `plan`, or `execute`.
 - `agent.allow_shell` / `agent.shell_mode` — shell is off by default. Even with `allow_shell=true`, commands are refused unless `shell_mode` is explicitly `argv` (no shell, confined working directory, scrubbed environment) or `full` (platform shell).
 - `agent.context.*` — persistent conversation history: `enabled`, `persist`, `max_turns`, `max_chars`, optional `store_path`.
+- `agent.self_heal.*` — idle self-repair: `enabled` (off by default), `idle_minutes`, `daily_token_budget`, `max_proposals_per_day`, `allow_code_patches` (off by default), `require_approval`, `run_tests`, `auto_rollback`.
 - `watchdog.*` — hidden watchdog auto-start and crash-restart policy (`auto_start`, `hidden`, `restart_on_crash`, `max_restarts_per_hour`, `log_path`).
 - `web.allow_private_targets` — SSRF policy for scrape/learn/browser navigation. `false` blocks loopback, RFC1918, link-local and cloud-metadata addresses; enable only for deliberate local development.
 - `git.*` — git integration (disabled by default); `git.token` is stored in the keyring (`git_token`).
@@ -1223,6 +1262,7 @@ kairos/
 │   ├── secrets.py              # central secret path registry/redaction
 │   ├── conversation.py         # persistent multi-turn chat history
 │   ├── faults.py               # Qt/thread crash containment + crash reports
+│   ├── self_heal.py            # idle repair proposals, approval, rollback
 │   ├── characters.py           # Agent Character manager
 │   ├── characters_presets.py   # built-in character presets
 │   ├── watchdog.py             # watchdog / kill switch

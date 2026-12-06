@@ -83,6 +83,26 @@ class ErrorMemory:
             )
             return cur.fetchall()
 
+    def groups(self, limit: int = 50) -> list:
+        """Grouped errors for self-repair, highest frequency first."""
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT fingerprint, context, error, count, last_seen, created_at, status "
+                "FROM errors WHERE fingerprint IS NOT NULL "
+                "ORDER BY count DESC, COALESCE(last_seen, created_at) DESC LIMIT ?",
+                (max(1, int(limit)),)).fetchall()
+        return [{"fingerprint": r[0], "context": r[1], "error": r[2],
+                 "count": r[3] or 1, "last_seen": r[4], "created": r[5],
+                 "status": r[6] or "new"} for r in rows]
+
+    def mark_status(self, fingerprint: str, status: str):
+        if not fingerprint:
+            return
+        with self._lock:
+            self.conn.execute(
+                "UPDATE errors SET status=? WHERE fingerprint=?", (status, fingerprint))
+            self.conn.commit()
+
     def add_lesson(self, content: str) -> str:
         lesson_id = uuid.uuid4().hex
         with self._lock:

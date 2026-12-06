@@ -125,6 +125,39 @@ class UpdateDownloadWorker(QThread):
             self.failed.emit(str(e))
 
 
+class SelfHealWorker(QThread):
+    """Run self-heal analysis/apply/reject/rollback off the GUI thread."""
+
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, engine, action, proposal_id=None, approved=False, force=False):
+        super().__init__()
+        self.engine = engine
+        self.action = action
+        self.proposal_id = proposal_id
+        self.approved = approved
+        self.force = force
+
+    def run(self):
+        try:
+            if self.action == "analyze":
+                result = self.engine.self_heal_analyze(force=self.force)
+            elif self.action == "apply":
+                result = self.engine.self_heal_apply(self.proposal_id, approved=self.approved)
+            elif self.action == "reject":
+                result = self.engine.self_heal_reject(self.proposal_id)
+            elif self.action == "defer":
+                result = self.engine.self_heal_defer(self.proposal_id)
+            elif self.action == "rollback":
+                result = self.engine.self_heal_rollback(self.proposal_id)
+            else:
+                result = {"ok": False, "error": f"unknown action {self.action}"}
+            self.finished.emit(result)
+        except Exception as e:
+            self.failed.emit(str(e))
+
+
 class RemoteActionWorker(QThread):
     """Run a RemoteManager operation off the GUI thread."""
 

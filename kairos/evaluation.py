@@ -213,6 +213,16 @@ def _check_continuity():
     assert config.DEFAULT_CONFIG["watchdog"]["restart_on_crash"] is True
 
 
+def _check_self_heal():
+    from kairos import config
+    from kairos.self_heal import DEFAULT_PROTECTED, SelfHealService
+    sh = config.DEFAULT_CONFIG["agent"]["self_heal"]
+    assert sh["enabled"] is False
+    assert sh["allow_code_patches"] is False
+    assert "kairos/config.py" in DEFAULT_PROTECTED
+    assert hasattr(SelfHealService, "apply") and hasattr(SelfHealService, "rollback")
+
+
 def _check_remote_companion():
     from kairos import remote_api, remote_manager
     secret = remote_api.new_secret()
@@ -248,6 +258,7 @@ CHECKS = [
     ("remote companion", _check_remote_companion),
     ("security hardening", _check_hardening),
     ("continuity & containment", _check_continuity),
+    ("idle self-healing", _check_self_heal),
 ]
 
 

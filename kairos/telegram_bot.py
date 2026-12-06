@@ -61,6 +61,7 @@ class TelegramBot:
                 ("setllm", self.setllm_command),
                 ("reflect", self.reflect_command),
                 ("lessons", self.lessons_command),
+                ("selfheal", self.selfheal_command),
                 ("ports", self.ports_command),
                 ("open", self.open_command),
                 ("send", self.send_command),
@@ -669,6 +670,34 @@ class TelegramBot:
             await update.message.reply_text("No lessons learned yet.")
             return
         await update.message.reply_text("\n\n---\n\n".join(lessons)[:3800])
+
+    async def selfheal_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Status/config only; code approval is deliberately GUI-only."""
+        action = (context.args[0].lower() if context.args else "status")
+        if action in ("on", "off"):
+            cfg = config.load_config()
+            sh = cfg.setdefault("agent", {}).setdefault("self_heal", {})
+            sh["enabled"] = action == "on"
+            config.save_config(cfg)
+            self.engine.config = config.load_config()
+            await update.message.reply_text(
+                f"Self-healing {'enabled' if action == 'on' else 'disabled'}.")
+            return
+        if action != "status":
+            await update.message.reply_text(
+                "Usage: /selfheal status | on | off\n"
+                "Code proposals can only be approved in the desktop Self-Repair dialog.")
+            return
+        try:
+            st = self.engine.self_heal_status()
+            await update.message.reply_text(
+                f"Self-healing: {'on' if st.get('enabled') else 'off'}\n"
+                f"Idle: {st.get('idle')} · busy: {st.get('busy')}\n"
+                f"Proposals: {st.get('proposals', 0)} ({st.get('pending', 0)} pending)\n"
+                f"Tokens today: {st.get('budget_used', 0)}/{st.get('budget', 0)}\n"
+                "Code approval is available only in the desktop UI.")
+        except Exception as e:
+            await update.message.reply_text(f"Self-heal status error: {e}")
 
     async def ports_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         denied = self._capability_denied("peripherals")

@@ -34,6 +34,7 @@ security model, the hardening measures in place, and how to report issues.
 | Runtime bootstrap | Safe archive extraction; prefers trusted DLL sources. |
 | Continuity | Conversation history is local (`conversations.db`), permission-restricted, capped and deletable. Crash reports are secret-redacted. |
 | Fault containment | Qt event, thread, job-callback and skill exceptions are contained and recorded; the hidden watchdog restarts after an unexpected exit at most 3/hour, never after an intentional kill. |
+| Self-healing | Off by default and idle-only; token/proposal caps; code patches require explicit GUI approval and `allow_code_patches`; protected security files are refused; files are backed up and restored if compile/tests fail; Telegram is status/config only. |
 | Collaboration | SSRF host policy (loopback/link-local/metadata blocked); frame caps; strict message schemas; rate limits; cert-expiry check. |
 | Mobile & Remote | LAN-only source policy; AES-256-GCM + HKDF pairing; clock-skew/nonce/replay checks; per-IP rate limits; server-side chat/plan/execute/kill permissions; bounded jobs/events/chunks; media-root confinement; secret-redacted audit. |
 | Watchdog | Kill socket requires a per-run **token**; PID image verified before terminating. |

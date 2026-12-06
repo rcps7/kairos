@@ -345,6 +345,10 @@ class KairosGUI(QMainWindow):
         self.mobile_timer.start(5000)
         QTimer.singleShot(1200, self.refresh_mobile_status)
 
+        self.selfheal_timer = QTimer(self)
+        self.selfheal_timer.timeout.connect(self._maybe_self_heal)
+        self.selfheal_timer.start(60000)
+
         # Check for updates (at most once per day).
         QTimer.singleShot(1500, self.maybe_auto_check_updates)
         # Refresh the provider's model list in the background (best effort).
@@ -406,6 +410,7 @@ class KairosGUI(QMainWindow):
         agent_menu.addAction("Plans & Tasks\u2026", self.open_plans_dialog)
 
         view_menu = menubar.addMenu("&View")
+        view_menu.addAction("Self-Repair\u2026", self.open_self_heal_dialog)
         view_menu.addAction("Self-Reflect", self.run_reflection)
         view_menu.addAction("Show Lessons", self.show_lessons)
         view_menu.addSeparator()
@@ -1807,6 +1812,36 @@ class KairosGUI(QMainWindow):
                 "system", GREEN,
             )
         self._last_pending = n
+
+    def open_self_heal_dialog(self):
+        try:
+            SelfHealDialog(self.engine, self).exec()
+        except Exception as e:
+            QMessageBox.warning(self, "Self-Repair", str(e))
+
+    def _maybe_self_heal(self):
+        """Run an idle proposal only when no GUI/engine work is active."""
+        try:
+            if self.jobs.is_busy():
+                return
+            sh = getattr(self.engine, "self_heal", None)
+            if sh is None or not sh.enabled():
+                return
+            if not self.engine.is_idle(int(sh.cfg().get("idle_minutes", 10) or 10)):
+                return
+        except Exception:
+            return
+
+        def run(emit_chunk, emit_progress):
+            result = self.engine.self_heal_analyze()
+            if result.get("ok"):
+                p = result.get("proposal") or {}
+                return f"Self-repair proposal ready ({p.get('fix_type')}): " \
+                       f"{p.get('diagnosis', '')[:500]}\nOpen View → Self-Repair… to review."
+            return ""
+
+        self._submit_job(run, "Self-Repair", pending="Analysing an idle error ...",
+                         kind="system")
 
     def run_reflection(self):
         self._submit_job(lambda c, p: self.engine.reflect(), "Kairos",

@@ -73,6 +73,26 @@ def _write_conversation_message(engine, conversation_id, role, content,
     except Exception:
         logger.exception("Could not append conversation message.")
 
+
+def _begin_engine_activity(engine):
+    lock = getattr(engine, "_activity_lock", None)
+    if lock is not None:
+        with lock:
+            engine._active_ops = int(getattr(engine, "_active_ops", 0)) + 1
+            engine._last_activity = time.time()
+    else:
+        engine._last_activity = time.time()
+
+
+def _end_engine_activity(engine):
+    lock = getattr(engine, "_activity_lock", None)
+    if lock is not None:
+        with lock:
+            engine._active_ops = max(0, int(getattr(engine, "_active_ops", 0)) - 1)
+            engine._last_activity = time.time()
+    else:
+        engine._last_activity = time.time()
+
 RETENTION_INTERVAL_SECONDS = 7 * 24 * 60 * 60  # weekly
 HEARTBEAT_INTERVAL_SECONDS = 5
 MAX_TOOL_ROUNDS = 3
@@ -173,6 +193,15 @@ class KairosEngine:
         self._llm_gate = threading.RLock()  # serialise provider calls process-wide
         self._extract_busy = threading.Event()
         self.main_thread_caller = None  # set by the GUI for UI-opening skills
+        self._activity_lock = threading.Lock()
+        self._active_ops = 0
+        self._last_activity = time.time()
+        self.self_heal = None
+        try:
+            from kairos.self_heal import SelfHealService
+            self.self_heal = SelfHealService(self)
+        except Exception:
+            logger.exception("Failed to initialise self-healing.")
         if not headless:
             self._write_pid()
             self._start_heartbeat()
@@ -187,6 +216,56 @@ class KairosEngine:
         base = self.config.get("storage_root", "")
         import os
         return os.path.join(base, "Kairos", "Skills")
+
+    # ---- Activity / idle detection ----
+    def _begin_activity(self):
+        with self._activity_lock:
+            self._active_ops += 1
+            self._last_activity = time.time()
+
+    def _end_activity(self):
+        with self._activity_lock:
+            self._active_ops = max(0, self._active_ops - 1)
+            self._last_activity = time.time()
+
+    def is_idle(self, idle_minutes: int = 10) -> bool:
+        """True when no engine work is active and the user has been inactive."""
+        try:
+            with self._activity_lock:
+                if self._active_ops > 0:
+                    return False
+                idle_for = time.time() - self._last_activity
+            if getattr(self, "_in_chat", False):
+                return False
+            if getattr(self, "_chat_local", None) and getattr(self._chat_local, "active", False):
+                return False
+            return idle_for >= max(0, int(idle_minutes)) * 60
+        except Exception:
+            return False
+
+    # ---- Self-healing helpers ----
+    def self_heal_status(self) -> dict:
+        return self.self_heal.status() if self.self_heal else {"enabled": False}
+
+    def self_heal_analyze(self, force: bool = False) -> dict:
+        return self.self_heal.analyze(force=force) if self.self_heal else {"ok": False,
+                                                                          "error": "unavailable"}
+
+    def self_heal_apply(self, proposal_id: str, approved: bool = False) -> dict:
+        return (self.self_heal.apply(proposal_id, approved=approved)
+                if self.self_heal else {"ok": False, "error": "unavailable"})
+
+    def self_heal_reject(self, proposal_id: str) -> dict:
+        return self.self_heal.reject(proposal_id) if self.self_heal else {"ok": False}
+
+    def self_heal_defer(self, proposal_id: str) -> dict:
+        return self.self_heal.defer(proposal_id) if self.self_heal else {"ok": False}
+
+    def self_heal_rollback(self, proposal_id: str) -> dict:
+        return self.self_heal.rollback(proposal_id) if self.self_heal else {"ok": False}
+
+    def self_heal_proposals(self, limit: int = 50) -> list:
+        return self.self_heal.store.list(limit) if self.self_heal else []
 
     # ---- Watchdog / heartbeat ----
     def _write_pid(self):
@@ -969,6 +1048,7 @@ class KairosEngine:
             return self.ask_llm(prompt)
         self._chat_local.active = True
         self._in_chat = True
+        _begin_engine_activity(self)
         cid = conversation_id or getattr(self, "conversation_id", None)
         try:
             context, images = ("", [])
@@ -1015,6 +1095,7 @@ class KairosEngine:
         finally:
             self._chat_local.active = False
             self._in_chat = False
+            _end_engine_activity(self)
             cfg = self._graph_cfg()
             if cfg.get("use_in_chat", True) or cfg.get("use_in_tools", True):
                 self.spawn_graph_extract(prompt, source="chat", kind="chat")
@@ -1076,6 +1157,7 @@ class KairosEngine:
         """
         cid = conversation_id or getattr(self, "conversation_id", None)
         user_content = prompt
+        _begin_engine_activity(self)
         try:
             context, images = ("", [])
             if attachment_paths:
@@ -1155,6 +1237,7 @@ class KairosEngine:
             except Exception:
                 raise
         finally:
+            _end_engine_activity(self)
             self.spawn_graph_extract(prompt, "chat", "chat")
 
     def _chat_native(self, user_content: str, progress=None, cancel_event=None) -> str:
@@ -1417,12 +1500,15 @@ class KairosEngine:
 
     def _decompose(self, goal: str, context: str = "") -> list:
         from kairos.planner import PLANNER_SYSTEM, plan_prompt
+        _begin_engine_activity(self)
         try:
             raw = self.ask_llm(plan_prompt(goal, context), system_prompt=PLANNER_SYSTEM,
                                use_character=False)
         except Exception as e:
             self.record_error("agent.plan", e)
             return [f"Complete the goal: {goal}"]
+        finally:
+            _end_engine_activity(self)
         data = structured.extract_json(raw)
         steps = []
         if isinstance(data, list):
@@ -1440,8 +1526,12 @@ class KairosEngine:
                 f"\n\nCURRENT STEP:\n{step}\n\n"
                 "Complete ONLY this step. Use tools when needed; report the "
                 "concrete result.")
-        return self._tool_loop(conv, progress=progress, full_tools=True,
-                               cancel_event=cancel_event)
+        _begin_engine_activity(self)
+        try:
+            return self._tool_loop(conv, progress=progress, full_tools=True,
+                                   cancel_event=cancel_event)
+        finally:
+            _end_engine_activity(self)
 
     def _format_plan(self, steps) -> str:
         lines = ["Plan:"]
@@ -1732,6 +1822,7 @@ class KairosEngine:
                 f"Skill '{name}' is not available to the "
                 f"'{prof.get('name', 'current')}' character."
             )
+        _begin_engine_activity(self)
         try:
             skill = self.skills.skills.get(name)
             if (getattr(skill, "uses_ui", False) and self.main_thread_caller
@@ -1743,6 +1834,8 @@ class KairosEngine:
         except Exception as exc:
             self.record_error(f"skill.run:{name}", exc)
             raise
+        finally:
+            _end_engine_activity(self)
 
     def generate_skill(self, name: str, description: str) -> str:
         """Generate a working skill using the LLM. Falls back to a stub on failure."""

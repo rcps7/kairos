@@ -3046,6 +3046,262 @@ class MobileRemoteDialog(QDialog):
         self._run_action("revoke")
 
 
+class SelfHealDialog(QDialog):
+    """Self-Repair centre: idle analysis, proposal review, approval and rollback."""
+
+    def __init__(self, engine, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.service = getattr(engine, "self_heal", None)
+        self._worker = None
+        self._busy = False
+        self.setWindowTitle("Self-Repair")
+        self.setStyleSheet(_dialog_style())
+        self.resize(820, 720)
+        self._build()
+        self._load_settings()
+        self._refresh()
+
+    def _build(self):
+        root = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+
+        settings = QGroupBox("Self-healing policy")
+        sf = QFormLayout(settings)
+        self.enabled = QCheckBox("Enable idle self-healing (uses LLM tokens)")
+        self.allow_code = QCheckBox("Allow code patches (GUI approval still required)")
+        self.idle_minutes = QLineEdit()
+        self.budget = QLineEdit()
+        self.max_props = QLineEdit()
+        self.run_tests = QCheckBox("Compile and run proposed tests before applying")
+        sf.addRow(self.enabled)
+        sf.addRow(self.allow_code)
+        sf.addRow("Idle minutes:", self.idle_minutes)
+        sf.addRow("Daily token budget:", self.budget)
+        sf.addRow("Max proposals/day:", self.max_props)
+        sf.addRow(self.run_tests)
+        save_settings = QPushButton("Save policy")
+        save_settings.clicked.connect(self._save_settings)
+        sf.addRow(save_settings)
+        layout.addWidget(settings)
+
+        self.status_label = QLabel("")
+        self.status_label.setWordWrap(True)
+        self.status_label.setStyleSheet(f"color: {TEXT_GREY};")
+        layout.addWidget(self.status_label)
+
+        split = QHBoxLayout()
+        left = QVBoxLayout()
+        left.addWidget(QLabel("Error groups / proposals"))
+        self.proposal_list = QListWidget()
+        self.proposal_list.currentItemChanged.connect(self._show_selected)
+        left.addWidget(self.proposal_list, 1)
+        split.addLayout(left, 1)
+
+        right = QVBoxLayout()
+        right.addWidget(QLabel("Diagnosis / proposed changes"))
+        self.details = QTextEdit()
+        self.details.setReadOnly(True)
+        self.details.setFont(QFont("Consolas", 9))
+        right.addWidget(self.details, 1)
+        split.addLayout(right, 2)
+        layout.addLayout(split, 1)
+
+        row = QHBoxLayout()
+        self.analyze_btn = QPushButton("Analyse now")
+        self.apply_btn = QPushButton("Approve & Apply")
+        self.reject_btn = QPushButton("Reject")
+        self.defer_btn = QPushButton("Defer")
+        self.rollback_btn = QPushButton("Rollback applied")
+        self.refresh_btn = QPushButton("Refresh")
+        self.analyze_btn.clicked.connect(lambda: self._run("analyze", force=True))
+        self.apply_btn.clicked.connect(self._apply)
+        self.reject_btn.clicked.connect(lambda: self._run("reject"))
+        self.defer_btn.clicked.connect(lambda: self._run("defer"))
+        self.rollback_btn.clicked.connect(lambda: self._run("rollback"))
+        self.refresh_btn.clicked.connect(self._refresh)
+        for b in (self.analyze_btn, self.apply_btn, self.reject_btn,
+                  self.defer_btn, self.rollback_btn, self.refresh_btn):
+            row.addWidget(b)
+        row.addStretch()
+        layout.addLayout(row)
+
+        hint = QLabel(
+            "Self-healing runs only when KAIROS is idle. Code changes require explicit "
+            "approval here; Telegram can only show status or toggle the policy. "
+            "Restart KAIROS after applying a code patch.")
+        hint.setStyleSheet(f"color: {TEXT_GREY};")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        scroll.setWidget(body)
+        root.addWidget(scroll, 1)
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_row.addWidget(close)
+        root.addLayout(btn_row)
+
+    def _load_settings(self):
+        cfg = (((self.engine.config.get("agent", {}) or {}).get("self_heal", {}) or {}))
+        self.enabled.setChecked(bool(cfg.get("enabled", False)))
+        self.allow_code.setChecked(bool(cfg.get("allow_code_patches", False)))
+        self.idle_minutes.setText(str(cfg.get("idle_minutes", 10)))
+        self.budget.setText(str(cfg.get("daily_token_budget", 20000)))
+        self.max_props.setText(str(cfg.get("max_proposals_per_day", 3)))
+        self.run_tests.setChecked(bool(cfg.get("run_tests", True)))
+
+    def _save_settings(self):
+        try:
+            idle = int(self.idle_minutes.text().strip() or 10)
+            budget = int(self.budget.text().strip() or 0)
+            cap = int(self.max_props.text().strip() or 0)
+        except ValueError:
+            QMessageBox.warning(self, "Self-Repair", "Idle minutes, budget and cap must be numbers.")
+            return
+
+        def apply(cfg):
+            sh = cfg.setdefault("agent", {}).setdefault("self_heal", {})
+            sh["enabled"] = self.enabled.isChecked()
+            sh["allow_code_patches"] = self.allow_code.isChecked()
+            sh["idle_minutes"] = max(1, idle)
+            sh["daily_token_budget"] = max(0, budget)
+            sh["max_proposals_per_day"] = max(0, cap)
+            sh["run_tests"] = self.run_tests.isChecked()
+
+        self.engine.config = _merge_save(apply)
+        self._refresh()
+
+    def _selected_id(self):
+        item = self.proposal_list.currentItem()
+        return item.data(Qt.UserRole) if item else None
+
+    def _refresh(self):
+        if self.service is None:
+            self.status_label.setText("Self-healing is unavailable.")
+            return
+        try:
+            st = self.engine.self_heal_status()
+            items = self.engine.self_heal_proposals(50)
+        except Exception as e:
+            self.status_label.setText(f"Error: {e}")
+            return
+        self.status_label.setText(
+            f"Enabled: {st.get('enabled')} · busy: {st.get('busy')} · "
+            f"idle: {st.get('idle')} · proposals: {st.get('proposals', 0)} "
+            f"({st.get('pending', 0)} pending) · tokens today: "
+            f"{st.get('budget_used', 0)}/{st.get('budget', 0)}")
+        current = self._selected_id()
+        self.proposal_list.clear()
+        for p in items:
+            label = (f"[{p.get('status','?')}] {p.get('fix_type','?')} "
+                     f"risk={p.get('risk','?')} {p.get('diagnosis','')[:100]}")
+            item = QListWidgetItem(label)
+            item.setData(Qt.UserRole, p.get("id"))
+            self.proposal_list.addItem(item)
+            if p.get("id") == current:
+                self.proposal_list.setCurrentItem(item)
+        self.apply_btn.setEnabled(bool(current))
+        self.rollback_btn.setEnabled(bool(current))
+        if current:
+            self._show_selected()
+
+    def _show_selected(self, *_):
+        pid = self._selected_id()
+        if not pid:
+            self.details.setPlainText("")
+            return
+        try:
+            p = next((x for x in self.engine.self_heal_proposals(200)
+                      if x.get("id") == pid), None)
+        except Exception:
+            p = None
+        if not p:
+            self.details.setPlainText("Proposal not found.")
+            return
+        lines = [
+            f"ID: {p.get('id')}",
+            f"Status: {p.get('status')}",
+            f"Type: {p.get('fix_type')}   Risk: {p.get('risk')}   "
+            f"Confidence: {p.get('confidence')}",
+            f"Error: {p.get('context')} — {p.get('error')}",
+            "",
+            f"Diagnosis:\n{p.get('diagnosis')}",
+            f"\nRollback: {p.get('rollback')}",
+            f"\nFiles: {', '.join(p.get('files') or []) or '(none)'}",
+            f"Tests: {', '.join(p.get('tests') or []) or '(none)'}",
+            f"\nResult: {p.get('result') or '(not applied)'}",
+        ]
+        edits = p.get("edits") or []
+        for e in edits:
+            lines.append(f"\n--- {e.get('path')} ---")
+            lines.append(f"OLD:\n{e.get('old','')[:1500]}")
+            lines.append(f"NEW:\n{e.get('new','')[:1500]}")
+        self.details.setPlainText("\n".join(lines))
+
+    def _apply(self):
+        pid = self._selected_id()
+        if not pid:
+            return
+        p = next((x for x in self.engine.self_heal_proposals(200)
+                  if x.get("id") == pid), None)
+        if not p:
+            return
+        if (p.get("fix_type") == "code"
+                and not (((self.engine.config.get("agent", {}) or {})
+                          .get("self_heal", {}) or {}).get("allow_code_patches", False))):
+            QMessageBox.warning(self, "Self-Repair",
+                                "Code patches are disabled. Enable them in this policy first.")
+            return
+        if QMessageBox.question(
+                self, "Apply self-repair",
+                f"Apply proposal {pid}?\n\nRisk: {p.get('risk')}\n"
+                f"Files: {', '.join(p.get('files') or [])}\n\n"
+                "KAIROS will back up the files and roll back if checks fail.",
+                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+            return
+        self._run("apply", pid=pid, approved=True)
+
+    def _run(self, action, pid=None, approved=False, force=False):
+        if self.service is None:
+            QMessageBox.warning(self, "Self-Repair", "Self-healing is unavailable.")
+            return
+        if self._busy:
+            return
+        pid = pid or self._selected_id()
+        if action in ("reject", "defer", "rollback") and not pid:
+            QMessageBox.warning(self, "Self-Repair", "Select a proposal first.")
+            return
+        self._busy = True
+        self._set_busy(True)
+        self._worker = SelfHealWorker(self.engine, action, proposal_id=pid,
+                                      approved=approved, force=force)
+        self._worker.finished.connect(self._on_done)
+        self._worker.failed.connect(self._on_failed)
+        self._worker.start()
+
+    def _on_done(self, result):
+        self._busy = False
+        self._set_busy(False)
+        if isinstance(result, dict) and result.get("ok") is False:
+            QMessageBox.warning(self, "Self-Repair", result.get("error", "Operation failed."))
+        self._refresh()
+
+    def _on_failed(self, message):
+        self._busy = False
+        self._set_busy(False)
+        QMessageBox.warning(self, "Self-Repair", str(message))
+        self._refresh()
+
+    def _set_busy(self, busy):
+        for b in (self.analyze_btn, self.apply_btn, self.reject_btn,
+                  self.defer_btn, self.rollback_btn, self.refresh_btn):
+            b.setEnabled(not busy)
+
+
 class ArtifactsDialog(QDialog):
     """Drawings & Design: generate SVG from a description, write documents, manage files."""
 
