@@ -27,8 +27,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.kairos.agent.KairosApp
+import org.kairos.agent.data.ChatSessionEntity
 import org.kairos.agent.data.SecureStore
 import org.kairos.agent.llm.Providers
 
@@ -36,12 +39,14 @@ data class UiMsg(val role: String, val text: String)
 
 class MainViewModel(app: android.app.Application) : AndroidViewModel(app) {
     private val k = app as KairosApp
-    val messages = mutableStateListOf<UiMsg>().apply {
-        addAll(k.store.recentMessages(100).map { UiMsg(it.role, it.content) })
-    }
+    val messages = mutableStateListOf<UiMsg>()
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     var busy by mutableStateOf(false); private set
     var status by mutableStateOf(""); private set
+    var sessions by mutableStateOf<List<ChatSessionEntity>>(emptyList()); private set
+    var currentSessionId by mutableStateOf(""); private set
+    var currentSessionName by mutableStateOf(""); private set
+    var sessionReady by mutableStateOf(false); private set
     /** A validated kairos://pair link opened from another app, waiting for the PC screen. */
     var pendingPairLink by mutableStateOf<String?>(null); private set
 
@@ -64,13 +69,70 @@ class MainViewModel(app: android.app.Application) : AndroidViewModel(app) {
      */
     @Volatile private var chatEpoch = 0
 
+    private suspend fun loadSession(id: String) {
+        val session = withContext(Dispatchers.IO) { k.sessions.session(id) } ?: return
+        val loaded = withContext(Dispatchers.IO) { k.sessions.recent(id, 100) }
+        val list = withContext(Dispatchers.IO) { k.sessions.chatSessions() }
+        val characterId = session.characterId.takeIf { k.characters.get(it) != null }
+            ?: k.characters.activeId
+        currentSessionId = session.id
+        currentSessionName = session.name
+        sessions = list
+        k.settings.activeSessionId = session.id
+        k.settings.activeCharacter = characterId
+        k.characters.activeId = characterId
+        k.chatMemory.sessionId = session.id
+        messages.clear()
+        messages.addAll(loaded.map { UiMsg(it.role, it.content) })
+        sessionReady = true
+    }
+
+    private fun refreshSessions() {
+        viewModelScope.launch {
+            sessions = withContext(Dispatchers.IO) { k.sessions.chatSessions() }
+        }
+    }
+
+    fun switchSession(id: String) {
+        if (!sessionReady || busy || id == currentSessionId) return
+        viewModelScope.launch { runCatching { loadSession(id) }.onFailure { status = "Session error: ${it.message}" } }
+    }
+
+    fun newSession() {
+        if (!sessionReady || busy) return
+        viewModelScope.launch {
+            runCatching {
+                val created = withContext(Dispatchers.IO) {
+                    k.sessions.newSession(k.characters.activeId)
+                }
+                loadSession(created.id)
+            }.onFailure { status = "Could not create a session: ${it.message}" }
+        }
+    }
+
+    fun forgetSession() {
+        if (!sessionReady || busy || currentSessionId.isBlank()) return
+        viewModelScope.launch {
+            runCatching {
+                val next = withContext(Dispatchers.IO) { k.sessions.forget(currentSessionId) }
+                loadSession(next)
+            }.onFailure { status = "Could not forget the session: ${it.message}" }
+        }
+    }
+
     /** Every turn goes through the FIFO job queue, so the user can keep typing while one runs. */
     fun send(text: String) {
         val prompt = text.trim()
         if (prompt.isEmpty()) return
+        if (!sessionReady || currentSessionId.isBlank()) {
+            status = "Conversation is still loading…"
+            return
+        }
         val epoch = chatEpoch
         val m = mode
         val usePc = target == "pc"
+        val sessionId = currentSessionId
+        val characterId = k.characters.activeId
         val shown = if (m == "chat") prompt else "[$m] $prompt"
         messages.add(UiMsg("user", shown))
         val idx = messages.size
@@ -82,20 +144,26 @@ class MainViewModel(app: android.app.Application) : AndroidViewModel(app) {
                 if (epoch == chatEpoch) {
                     messages[idx] = UiMsg("assistant", r as String)
                     if (k.settings.speakReplies) k.speaker.speak(r)
+                    refreshSessions()
                 }
             } },
             onError = { _, e -> main.post {
                 if (epoch == chatEpoch) messages[idx] = UiMsg("error", e.message ?: e.toString())
+                refreshSessions()
             } },
         ) { _, progress ->
+            // All jobs are FIFO, so binding the shared memory adapter here cannot race another turn.
+            k.chatMemory.sessionId = sessionId
+            k.sessions.setCharacter(sessionId, characterId)
+            if (!usePc) k.compactSessionIfNeeded(sessionId) { progress(it) }
             if (usePc) {
                 val pc = k.remote() ?: throw IllegalStateException(
                     "No PC is paired. Open PC remote, pair a desktop, then try again.")
-                k.store.addMessage("user", shown)
+                k.sessions.append(sessionId, "user", shown)
                 if (m == "chat") {
                     progress("Running on the paired PC…")
                     val answer = pc.chat(prompt).ifBlank { "(no reply)" }
-                    k.store.addMessage("assistant", answer)
+                    k.sessions.append(sessionId, "assistant", answer)
                     answer
                 } else {
                     val job = pc.runJob(prompt, m,
@@ -109,7 +177,7 @@ class MainViewModel(app: android.app.Application) : AndroidViewModel(app) {
                     if (job.status != "done") throw IllegalStateException(
                         job.error ?: "PC job ${job.id} ended with status '${job.status}'.")
                     val answer = job.result.orEmpty().ifBlank { "(no reply)" }
-                    k.store.addMessage("assistant", answer)
+                    k.sessions.append(sessionId, "assistant", answer)
                     answer
                 }
             } else {
@@ -126,13 +194,26 @@ class MainViewModel(app: android.app.Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch { k.jobs.pendingFlow.collect { n -> busy = n > 0; if (n == 0) status = "" } }
+        viewModelScope.launch {
+            runCatching {
+                val id = withContext(Dispatchers.IO) { k.sessions.bootstrap() }
+                loadSession(id)
+            }.onFailure {
+                status = "Could not load conversations: ${it.message}"
+            }
+        }
     }
 
-    /** Clear the stored chat and invalidate any streaming callbacks for the old conversation. */
+    /** Clear only the current session; the confirmation is handled by the Chat screen. */
     fun clear() {
+        if (currentSessionId.isBlank()) return
+        val id = currentSessionId
         chatEpoch++
-        k.store.clearMessages()
         messages.clear()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { k.sessions.clear(id) }
+            refreshSessions()
+        }
     }
     fun clearStatus() { status = "" }
 
@@ -224,7 +305,8 @@ fun KairosRoot(vm: MainViewModel, app: KairosApp) {
                     },
                     actions = {
                         if (tab == 0) {
-                            TextButton(onClick = { confirmClear = true }, enabled = !vm.busy,
+                            TextButton(onClick = { confirmClear = true },
+                                enabled = !vm.busy && vm.sessionReady,
                                 modifier = Modifier.testTag("clear_chat")) { Text("Clear") }
                         }
                         TextButton(onClick = { more = true }, modifier = Modifier.testTag("more")) {
@@ -303,13 +385,113 @@ fun KairosRoot(vm: MainViewModel, app: KairosApp) {
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text("Clear conversation?") },
-            text = { Text("This removes the chat history stored on this device. Memory, plans and the library are kept.") },
+            title = { Text("Clear current conversation?") },
+            text = { Text("This removes the messages in the current session on this device. Other sessions, memory, plans and the library are kept.") },
             confirmButton = {
                 TextButton(onClick = { vm.clear(); confirmClear = false },
                     modifier = Modifier.testTag("confirm_clear")) { Text("Clear") }
             },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun SessionBar(vm: MainViewModel, app: KairosApp) {
+    var menu by remember { mutableStateOf(false) }
+    var confirmForget by remember { mutableStateOf(false) }
+    var showBudget by remember { mutableStateOf(false) }
+    var maxMessages by remember(showBudget) { mutableStateOf(app.settings.contextMaxMessages.toString()) }
+    var maxChars by remember(showBudget) { mutableStateOf(app.settings.contextMaxChars.toString()) }
+    var keepRecent by remember(showBudget) { mutableStateOf(app.settings.contextKeepRecent.toString()) }
+    val budgetValid = (maxMessages.toIntOrNull() ?: 0) in 20..500 &&
+        (maxChars.toIntOrNull() ?: 0) in 2000..200_000 &&
+        (keepRecent.toIntOrNull() ?: 0) in 4..80
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        Text(
+            vm.currentSessionName.ifBlank { "Loading conversations…" },
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 150.dp).testTag("session_name"),
+        )
+        Box {
+            TextButton(enabled = vm.sessionReady && !vm.busy, onClick = { menu = true },
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.testTag("session_menu")) { Text("Sessions") }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                vm.sessions.forEach { session ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                session.name + if (session.id == vm.currentSessionId) " · current" else "",
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        },
+                        onClick = { menu = false; vm.switchSession(session.id) },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text("Context budget…") },
+                    onClick = { menu = false; showBudget = true },
+                    modifier = Modifier.testTag("context_budget"),
+                )
+            }
+        }
+        TextButton(enabled = vm.sessionReady && !vm.busy, onClick = { vm.newSession() },
+            contentPadding = PaddingValues(horizontal = 8.dp),
+            modifier = Modifier.testTag("session_new")) { Text("New") }
+        TextButton(enabled = vm.sessionReady && !vm.busy, onClick = { confirmForget = true },
+            contentPadding = PaddingValues(horizontal = 8.dp),
+            modifier = Modifier.testTag("session_forget")) { Text("Forget") }
+    }
+    if (confirmForget) {
+        AlertDialog(
+            onDismissRequest = { confirmForget = false },
+            title = { Text("Forget this session?") },
+            text = { Text("This permanently removes the current session and all its messages. Other sessions and retained memory are kept.") },
+            confirmButton = {
+                TextButton(onClick = { confirmForget = false; vm.forgetSession() },
+                    modifier = Modifier.testTag("confirm_forget")) { Text("Forget") }
+            },
+            dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } },
+        )
+    }
+    if (showBudget) {
+        AlertDialog(
+            onDismissRequest = { showBudget = false },
+            title = { Text("Context compaction") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Older turns are summarized when these limits are exceeded. Recent turns stay verbatim.",
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(maxMessages, { maxMessages = it.filter(Char::isDigit) },
+                        label = { Text("Max messages") }, singleLine = true,
+                        modifier = Modifier.testTag("context_max_messages"))
+                    OutlinedTextField(maxChars, { maxChars = it.filter(Char::isDigit) },
+                        label = { Text("Max characters") }, singleLine = true,
+                        modifier = Modifier.testTag("context_max_chars"))
+                    OutlinedTextField(keepRecent, { keepRecent = it.filter(Char::isDigit) },
+                        label = { Text("Keep recent messages") }, singleLine = true,
+                        modifier = Modifier.testTag("context_keep_recent"))
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = budgetValid, onClick = {
+                    app.settings.contextMaxMessages = maxMessages.toInt()
+                    app.settings.contextMaxChars = maxChars.toInt()
+                    app.settings.contextKeepRecent = keepRecent.toInt()
+                    showBudget = false
+                }, modifier = Modifier.testTag("context_save")) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showBudget = false }) { Text("Cancel") } },
         )
     }
 }
@@ -367,6 +549,7 @@ fun ChatScreen(vm: MainViewModel) {
         }
     }
     Column(Modifier.fillMaxSize()) {
+        SessionBar(vm, app)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 Modifier.fillMaxSize().testTag("messages"),
@@ -434,7 +617,7 @@ fun ChatScreen(vm: MainViewModel) {
                     Spacer(Modifier.width(4.dp))
                     Button(
                         onClick = { vm.send(input); input = "" },
-                        enabled = input.isNotBlank(),
+                        enabled = input.isNotBlank() && vm.sessionReady,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                         modifier = Modifier.testTag("send"),
                     ) { Text("Send") }

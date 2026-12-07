@@ -155,6 +155,20 @@ property of the **remote protocol**, not of matching UI version numbers:
 - The PC remote screen shows job progress and offers best-effort **Cancel job** when the
   desktop advertises cancellation.
 
+## Conversation sessions
+
+- Chats are stored in the Room database `kairos_room.db`.
+- The last session is restored on launch.
+- **Sessions** lets you switch; **New** creates a session for the active character; **Forget**
+  permanently deletes the current session after confirmation.
+- **Clear** deletes only the current session's messages, after confirmation. Other sessions,
+  memory, plans and the library are kept.
+- Existing messages from `kairos.db` are imported once into the first session.
+- Older messages are summarized with the configured provider when the context budget is exceeded;
+  recent messages stay verbatim and the full transcript remains in Room. Set the limits under
+  **Sessions → Context budget…** (message count, character count, recent-message count).
+- Telegram keeps a separate session from the phone Chat screen.
+
 ## Security notes
 
 - Secrets (API keys, tokens, passwords) are encrypted with the Android Keystore and never

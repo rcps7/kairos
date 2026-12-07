@@ -30,6 +30,22 @@ class Settings(context: Context) {
         get() = p.getString("active_character", "general")!!
         set(v) = p.edit().putString("active_character", v).apply()
 
+    /** Last conversation session shown by the Chat screen. */
+    var activeSessionId: String
+        get() = p.getString("active_session_id", "")!!
+        set(v) = p.edit().putString("active_session_id", v.trim()).apply()
+
+    /** Context compaction thresholds. Recent turns stay verbatim; older turns are summarized. */
+    var contextMaxMessages: Int
+        get() = p.getInt("context_max_messages", 80)
+        set(v) = p.edit().putInt("context_max_messages", v.coerceIn(20, 500)).apply()
+    var contextMaxChars: Int
+        get() = p.getInt("context_max_chars", 24_000)
+        set(v) = p.edit().putInt("context_max_chars", v.coerceIn(2000, 200_000)).apply()
+    var contextKeepRecent: Int
+        get() = p.getInt("context_keep_recent", 20)
+        set(v) = p.edit().putInt("context_keep_recent", v.coerceIn(4, 80)).apply()
+
     /** "local" runs the on-device engine; "pc" delegates the turn to the paired desktop. */
     var chatTarget: String
         get() = p.getString("chat_target", "local")!!

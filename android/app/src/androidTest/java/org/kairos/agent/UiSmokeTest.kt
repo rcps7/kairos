@@ -98,6 +98,9 @@ class UiSmokeTest {
 
     @Test
     fun chatModeAndClearWork() {
+        compose.waitUntil(10000) {
+            app.settings.activeSessionId.isNotBlank() && app.sessions.all().isNotEmpty()
+        }
         compose.onNodeWithTag("tab_Chat").performClick()
         compose.onNodeWithTag("mode_plan").performClick()
         compose.waitForIdle()

@@ -7,6 +7,14 @@
 - PC job/plan records now retain plan id, steps, output tail and timestamps; v1 job polling remains
   the fallback when the PC does not advertise `job_events`.
 - Remote Chat and the PC screen display live v2 progress events.
+- Conversations are now persistent Room sessions instead of one global message log. The last
+  session is restored on launch; existing pre-Room messages are imported into the first session.
+- New Session, Forget Session and Clear are explicit. Clear affects only the current session and
+  still requires confirmation; Forget permanently deletes the current session.
+- Older turns are compacted into an LLM-generated continuity summary once the configured
+  message/character budget is exceeded; recent turns remain verbatim. Full messages stay in Room.
+  The limits are configurable from **Sessions → Context budget…**.
+- Telegram uses its own session and never shares the phone Chat transcript.
 
 ## 0.16.7-android.3 (versionCode 5)
 

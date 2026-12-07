@@ -110,14 +110,17 @@ class ScreenshotTest {
 
     @Test
     fun captureMainScreens() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+            .applicationContext as KairosApp
+        compose.waitUntil(10000) {
+            app.settings.activeSessionId.isNotBlank() && app.sessions.all().isNotEmpty()
+        }
         shot("chat")
         tab("tab_Provider"); shot("provider")
         tab("tab_Characters"); shot("characters")
         tab("tab_Library"); shot("library")
         tab("tab_Plans"); shot("plans")
         moreTab("tab_Browser")
-        val app = InstrumentationRegistry.getInstrumentation().targetContext
-            .applicationContext as KairosApp
         withLocalPage { url ->
             runCatching { kotlinx.coroutines.runBlocking { app.browserPage.load(url) } }
             // WebView ignores the canvas translation when drawing into a bitmap; force a

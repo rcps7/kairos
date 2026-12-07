@@ -216,18 +216,22 @@ class DeviceTest {
             }
         }
         val app = ctx.applicationContext as KairosApp
+        compose.waitUntil(10000) {
+            app.settings.activeSessionId.isNotBlank() && app.sessions.all().isNotEmpty()
+        }
         app.settings.setApiUrl("custom", "http://127.0.0.1:${server.localPort}/v1/chat/completions")
         app.settings.setModel("custom", "test-model")
         app.secrets.put(SecureStore.apiKeyName("custom"), "test-key")
         app.settings.activeProvider = "custom"
-        app.store.clearMessages()
+        val sessionId = app.settings.activeSessionId.ifBlank { app.sessions.all().first().id }
+        app.sessions.clear(sessionId)
 
         compose.onNodeWithTag("input").performTextInput("ping")
         compose.onNodeWithTag("send").performClick()
         try {
             compose.waitUntil(30_000) { compose.onAllNodesWithText("KAIROS_PONG", substring = true).fetchSemanticsNodes().isNotEmpty() }
         } catch (e: Throwable) {
-            val stored = app.store.recentMessages(10).joinToString(" | ") { "${it.role}: ${it.content.take(200)}" }
+            val stored = app.sessions.recent(sessionId, 10).joinToString(" | ") { "${it.role}: ${it.content.take(200)}" }
             val shown = compose.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes()
                 .joinToString(" | ") { n -> n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }?.joinToString() ?: "" }
             throw AssertionError("No reply. stored=[$stored] shown=[${shown.take(1500)}]", e)

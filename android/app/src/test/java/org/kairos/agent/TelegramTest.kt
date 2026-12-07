@@ -90,7 +90,9 @@ class TelegramTest {
 
     private fun api() = TelegramApi("123456:" + "A".repeat(35), server.url("/").toString().trimEnd('/'))
     private fun msg(uid: Long, text: String, id: Long = 1) = TgUpdate(id, uid, uid, text, 10)
-    private fun texts(method: String = "sendMessage") = calls.filter { it.first == method }.map { it.second["text"]!!.jsonPrimitive.content }
+    private fun callsSnapshot() = synchronized(calls) { calls.toList() }
+    private fun texts(method: String = "sendMessage") =
+        callsSnapshot().filter { it.first == method }.map { it.second["text"]!!.jsonPrimitive.content }
 
     @Test fun allowlist() {
         assertEquals(setOf(111L, 222L), Settings.parseAllowedIds("111, 222, nope"))
@@ -146,7 +148,7 @@ class TelegramTest {
         bot.handle(msg(111, "/download")); assertEquals("Usage: /download <url>", texts().last())
         bot.handle(msg(111, "/download https://example.org/v"))
         assertEquals("Select format:", texts().last())
-        assertTrue(calls.last().second.toString().contains("dl_mp3"))
+        assertTrue(callsSnapshot().last().second.toString().contains("dl_mp3"))
         bot.handle(TgUpdate(20, 111, 111, null, 10, "cb", "dl_mp3"))
         assertEquals("Downloaded: Clip (mp3)\nSaved to: /media/clip.mp3", texts("editMessageText").last())
         bot.handle(TgUpdate(21, 111, 111, null, 10, "cb", "dl_mp4"))
@@ -180,7 +182,7 @@ class TelegramTest {
     @Test fun killAsksThenConfirms() = runTest {
         val h = FakeHost(); val bot = TelegramBot(api(), h)
         bot.handle(msg(111, "/kill"))
-        val kb = calls.last { it.first == "sendMessage" }.second["reply_markup"]!!.jsonObject["inline_keyboard"]!!.jsonArray[0].jsonArray
+        val kb = callsSnapshot().last { it.first == "sendMessage" }.second["reply_markup"]!!.jsonObject["inline_keyboard"]!!.jsonArray[0].jsonArray
         assertEquals(listOf("confirm_kill", "cancel_kill"), kb.map { it.jsonObject["callback_data"]!!.jsonPrimitive.content })
         assertFalse(h.killed)
         bot.handle(TgUpdate(2, 999, 999, null, 10, "cb1", "confirm_kill"))
@@ -194,12 +196,12 @@ class TelegramTest {
             {"update_id":6,"callback_query":{"id":"q","from":{"id":111},"data":"cancel_kill","message":{"message_id":3,"chat":{"id":111}}}}]"""
         val bot = TelegramBot(api(), FakeHost())
         val job = launch(Dispatchers.IO) { bot.run() }
-        withTimeout(5000) { while (calls.none { it.first == "editMessageText" }) delay(20) }
+        withTimeout(5000) { while (callsSnapshot().none { it.first == "editMessageText" }) delay(20) }
         job.cancelAndJoin()
         assertTrue(texts().any { it.contains("Your Telegram user ID is 111") })
         assertEquals("Kill switch cancelled.", texts("editMessageText").last())
         // Offset advanced past the last update.
-        assertEquals(7L, calls.last { it.first == "getUpdates" }.second["offset"]!!.jsonPrimitive.long)
+        assertEquals(7L, callsSnapshot().last { it.first == "getUpdates" }.second["offset"]!!.jsonPrimitive.long)
 
         getUpdatesCode = 401
         val bot2 = TelegramBot(api(), FakeHost())

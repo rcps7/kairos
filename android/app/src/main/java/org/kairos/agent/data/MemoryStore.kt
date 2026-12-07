@@ -49,6 +49,11 @@ class MemoryStore(context: Context, name: String? = "kairos.db") :
             arrayOf(limit.toString())
         ).use { c -> buildList { while (c.moveToNext()) add(StoredMessage(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3))) } }
 
+    /** Full pre-Room transcript, used only for the one-time session migration. */
+    fun allMessages(): List<StoredMessage> =
+        readableDatabase.rawQuery("SELECT id, role, content, ts FROM messages ORDER BY id ASC", null)
+            .use { c -> buildList { while (c.moveToNext()) add(StoredMessage(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3))) } }
+
     fun clearMessages() { writableDatabase.delete("messages", null, null) }
 
     fun remember(content: String): Boolean {
