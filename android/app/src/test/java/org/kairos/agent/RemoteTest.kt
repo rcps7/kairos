@@ -36,12 +36,22 @@ class RemoteTest {
             assertThrows(IllegalArgumentException::class.java) { PairingLink.parse(bad) }
     }
 
-    /** Minimal server implementing the desktop protocol, for client behaviour tests. */
-    private fun fakeServer(): MockWebServer = MockWebServer().apply {
+    /** Minimal server implementing v1, plus the additive v2 operations when [v2] is set. */
+    private fun fakeServer(v2: Boolean = false): MockWebServer = MockWebServer().apply {
         val key = RemoteCrypto.deriveKey(secret)
         val jobs = mutableMapOf<String, Int>()
+        val features = if (v2) listOf("jobs", "job_progress", "job_cancel", "job_events",
+            "plans", "plan_handoff", "media_transfer") else listOf("jobs", "plans")
         dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path == "/v1/hello") {
+                    return MockResponse().setBody(buildJsonObject {
+                        put("service", "kairos-remote"); put("kid", RemoteCrypto.keyId(key))
+                        putJsonObject("protocol") { put("min", 1); put("max", if (v2) 2 else 1) }
+                        put("appVersion", "0.23.0"); put("platform", "desktop"); put("name", "PC")
+                        putJsonArray("features") { features.forEach { add(it) } }
+                    }.toString())
+                }
                 val env = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
                 if (env["kid"]!!.jsonPrimitive.content != RemoteCrypto.keyId(key)) return MockResponse().setResponseCode(401).setBody("""{"error":"unauthorized"}""")
                 val n = env["n"]!!.jsonPrimitive.content
@@ -50,17 +60,64 @@ class RemoteTest {
                 val args = req["args"]!!.jsonObject
                 val result: JsonObject = when (req["op"]!!.jsonPrimitive.content) {
                     "ping" -> buildJsonObject { put("ok", true); putJsonObject("result") {
-                        put("name", "PC"); put("version", "0.16.5"); put("character", "General"); put("busy", 0)
-                        putJsonObject("protocol") { put("min", 1); put("max", 2) }
-                        putJsonArray("features") { add("jobs"); add("plans") }
+                        put("name", "PC"); put("version", "0.23.0"); put("character", "General"); put("busy", 0)
+                        putJsonObject("protocol") { put("min", 1); put("max", if (v2) 2 else 1) }
+                        putJsonArray("features") { features.forEach { add(it) } }
                     } }
                     "chat" -> buildJsonObject { put("ok", true); put("result", "echo: " + args["prompt"]!!.jsonPrimitive.content) }
                     "submit" -> { jobs["job-1"] = 0; buildJsonObject { put("ok", true); putJsonObject("result") { put("id", "job-1") } } }
-                    "job" -> { val k = jobs.merge("job-1", 1, Int::plus)!!
-                        buildJsonObject { put("ok", true); putJsonObject("result") { put("id", "job-1"); put("prompt", "x"); put("mode", "execute")
-                            put("status", if (k >= 2) "done" else "running"); put("progress", "step"); put("result", "finished") } } }
-                    "jobs" -> buildJsonObject { put("ok", true); putJsonArray("result") { addJsonObject { put("id", "job-1"); put("status", "done") } } }
-                    "cancel" -> buildJsonObject { put("ok", true); put("result", "Cancellation requested.") }
+                    "job" -> {
+                        val k = jobs.merge("job-1", 1, Int::plus)!!
+                        buildJsonObject { put("ok", true); putJsonObject("result") {
+                            put("id", "job-1"); put("prompt", "x"); put("mode", "execute")
+                            put("status", if (v2 || k >= 2) "done" else "running")
+                            put("progress", "step")
+                            put("output_tail", "partial output")
+                            put("plan_id", "plan-1")
+                            putJsonArray("steps") { addJsonObject { put("id", "s1"); put("idx", 0)
+                                put("title", "do it"); put("status", "done"); put("result", "done") } }
+                            put("result", "finished")
+                        } }
+                    }
+                    "job_events" -> {
+                        val after = args["after"]?.jsonPrimitive?.longOrNull ?: 0
+                        val done = after >= 1
+                        buildJsonObject { put("ok", true); putJsonObject("result") {
+                            putJsonArray("events") {
+                                if (!done) addJsonObject {
+                                    put("seq", 1); put("type", "progress"); put("text", "step 1"); put("ts", 1)
+                                } else addJsonObject {
+                                    put("seq", 2); put("type", "output"); put("text", "finished"); put("ts", 2)
+                                }
+                            }
+                            put("next", if (done) 2 else 1)
+                            put("done", done)
+                        } }
+                    }
+                    "jobs" -> buildJsonObject { put("ok", true); putJsonArray("result") { addJsonObject {
+                        put("id", "job-1"); put("prompt", "x"); put("mode", "execute")
+                        put("status", "done"); put("progress", "step"); put("created", 1)
+                    } } }
+                    "cancel" -> buildJsonObject { put("ok", true); put("result", "cancellation_requested") }
+                    "plans" -> buildJsonObject { put("ok", true); putJsonArray("result") { addJsonObject {
+                        put("id", "plan-1"); put("goal", "ship"); put("status", "done"); put("created", 1)
+                        putJsonArray("steps") { addJsonObject { put("id", "s1"); put("idx", 0)
+                            put("title", "do it"); put("status", "done"); put("result", "ok") } }
+                    } } }
+                    "plan" -> buildJsonObject { put("ok", true); putJsonObject("result") {
+                        put("id", "plan-1"); put("goal", "ship"); put("status", "done"); put("created", 1)
+                        putJsonArray("steps") { addJsonObject { put("id", "s1"); put("idx", 0)
+                            put("title", "do it"); put("status", "done"); put("result", "ok") } }
+                    } }
+                    "plan_submit" -> buildJsonObject { put("ok", true); putJsonObject("result") { put("id", "plan-2") } }
+                    "media_download" -> buildJsonObject { put("ok", true); putJsonObject("result") {
+                        put("id", "media-1"); put("title", "clip"); put("size", 5)
+                        put("sha256", "abc"); put("transfer_token", "token"); put("expires", 99)
+                    } }
+                    "file_chunk" -> buildJsonObject { put("ok", true); putJsonObject("result") {
+                        put("data", java.util.Base64.getEncoder().encodeToString("hello".toByteArray()))
+                        put("eof", true)
+                    } }
                     else -> buildJsonObject { put("ok", false); put("error", "unknown op") }
                 }
                 val (rn, rc) = RemoteCrypto.seal(key, result.toString().toByteArray(), RemoteCrypto.respAad(n))
@@ -74,17 +131,50 @@ class RemoteTest {
         val s = fakeServer()
         try {
             val c = RemoteClient(Pairing(s.hostName, s.port, secret, "PC"))
-            assertEquals("PC · Kairos 0.16.5 · General · protocol 2", c.ping())
+            assertEquals("PC · Kairos 0.23.0 · General · protocol 1", c.ping())
             assertEquals(setOf("jobs", "plans"), c.status().features)
             assertEquals("echo: hi", c.chat("hi"))
             val updates = mutableListOf<String>()
             val j = c.runJob("x", "execute", pollMs = 1, onUpdate = { updates += it.status })
             assertEquals("done", j.status); assertEquals("finished", j.result); assertEquals(listOf("running", "done"), updates)
             assertEquals(1, c.jobs().size)
-            assertEquals("Cancellation requested.", c.cancel("job-1"))
+            assertEquals("cancellation_requested", c.cancel("job-1"))
             assertEquals("unknown op", assertThrows(RemoteError::class.java) { c.call("bogus") }.message)
             val wrong = RemoteClient(Pairing(s.hostName, s.port, RemoteCrypto.b64e(ByteArray(32) { 9 }), "PC"))
             assertTrue(assertThrows(RemoteError::class.java) { wrong.ping() }.message!!.contains("rejected"))
+        } finally { s.shutdown() }
+    }
+
+    @Test fun v2EventsPlansAndMedia() {
+        val s = fakeServer(v2 = true)
+        try {
+            val c = RemoteClient(Pairing(s.hostName, s.port, secret, "PC"))
+            val hello = c.hello()
+            assertEquals(2, hello.protocol)
+            assertTrue("job_events" in hello.features)
+            assertEquals("0.23.0", hello.version)
+
+            val events = mutableListOf<RemoteEvent>()
+            val j = c.runJob("x", "execute", pollMs = 1, onEvent = { events += it })
+            assertEquals("done", j.status)
+            assertEquals("finished", j.result)
+            assertEquals("plan-1", j.planId)
+            assertEquals("partial output", j.outputTail)
+            assertEquals("do it", j.steps.single().title)
+            assertEquals(listOf("step 1", "finished"), events.map { it.text })
+
+            val plans = c.plans()
+            assertEquals("ship", plans.single().goal)
+            assertEquals("done", plans.single().steps.single().status)
+            assertEquals("plan-2", c.planSubmit("ship", listOf("a", "b", "c")))
+            assertEquals("plan-1", c.plan("plan-1").id)
+
+            val media = c.mediaDownload("https://example/clip", "mp3")
+            assertEquals("clip", media.title)
+            assertEquals("token", media.transferToken)
+            val chunk = c.fileChunk("token", 0, 5)
+            assertEquals("hello", String(chunk.data))
+            assertTrue(chunk.eof)
         } finally { s.shutdown() }
     }
 

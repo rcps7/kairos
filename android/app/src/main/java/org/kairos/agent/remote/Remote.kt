@@ -80,8 +80,47 @@ object PairingLink {
 
 class RemoteError(msg: String) : Exception(msg)
 
-data class RemoteJob(val id: String, val prompt: String, val mode: String, val status: String,
-                     val progress: String = "", val result: String? = null, val error: String? = null)
+data class RemoteStep(
+    val id: String,
+    val idx: Int,
+    val title: String,
+    val status: String,
+    val result: String = "",
+)
+
+data class RemoteJob(
+    val id: String,
+    val prompt: String,
+    val mode: String,
+    val status: String,
+    val progress: String = "",
+    val result: String? = null,
+    val error: String? = null,
+    val outputTail: String = "",
+    val planId: String? = null,
+    val steps: List<RemoteStep> = emptyList(),
+    val created: Long = 0,
+    val finished: Long? = null,
+)
+
+data class RemoteEvent(val seq: Long, val type: String, val text: String, val ts: Long)
+data class RemoteEvents(val events: List<RemoteEvent>, val next: Long, val done: Boolean)
+data class RemotePlan(
+    val id: String,
+    val goal: String,
+    val status: String,
+    val createdAt: Long,
+    val steps: List<RemoteStep> = emptyList(),
+)
+data class RemoteMedia(
+    val id: String,
+    val title: String,
+    val size: Long,
+    val sha256: String,
+    val transferToken: String,
+    val expires: Long,
+)
+data class RemoteChunk(val data: ByteArray, val eof: Boolean)
 
 /** Desktop identity and negotiated capabilities (new fields are optional for old servers). */
 data class RemoteStatus(
@@ -135,21 +174,35 @@ class RemoteClient(
         }
     }
 
-    fun status(): RemoteStatus {
-        val o = call("ping").jsonObject
+    private fun parseStatus(o: JsonObject): RemoteStatus {
         val protocol = when (val p = o["protocol"]) {
             is JsonObject -> p["max"]?.jsonPrimitive?.intOrNull ?: p["min"]?.jsonPrimitive?.intOrNull
             else -> p?.jsonPrimitive?.intOrNull
         }
-        val features = (o["features"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }?.toSet().orEmpty()
+        val features = (o["features"] as? JsonArray)
+            ?.mapNotNull { it.jsonPrimitive.contentOrNull }?.toSet().orEmpty()
         return RemoteStatus(
             name = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            version = o["version"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            version = (o["version"] ?: o["appVersion"])?.jsonPrimitive?.contentOrNull.orEmpty(),
             character = o["character"]?.jsonPrimitive?.contentOrNull,
             busy = o["busy"]?.jsonPrimitive?.intOrNull ?: 0,
             protocol = protocol,
             features = features,
         )
+    }
+
+    fun status(): RemoteStatus = parseStatus(call("ping").jsonObject)
+
+    /** Unauthenticated v2 discovery; older servers still answer this endpoint. */
+    fun hello(): RemoteStatus {
+        val req = Request.Builder().url("$base/v1/hello")
+            .header("User-Agent", "KAIROS-Android")
+            .get().build()
+        http.newCall(req).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw RemoteError("PC hello failed: HTTP ${response.code}")
+            return parseStatus(Json.parseToJsonElement(body).jsonObject)
+        }
     }
 
     fun ping(): String = status().display()
@@ -166,15 +219,117 @@ class RemoteClient(
     fun kill(): String = call("kill", buildJsonObject { put("confirm", true) }).jsonPrimitive.content
 
     /** Best-effort cancellation; servers that do not implement it return an error. */
-    fun cancel(id: String): String =
-        call("cancel", buildJsonObject { put("id", id) }).let { it.jsonPrimitive.contentOrNull ?: it.toString() }
+    fun cancel(id: String): String {
+        val result = call("cancel", buildJsonObject { put("id", id) })
+        return (result as? JsonPrimitive)?.contentOrNull ?: result.toString()
+    }
 
-    /** Submit and poll until the job finishes (or [timeoutMs]). */
+    fun plans(): List<RemotePlan> =
+        call("plans").jsonArray.map { parsePlan(it.jsonObject) }
+
+    fun plan(id: String): RemotePlan =
+        parsePlan(call("plan", buildJsonObject { put("id", id) }).jsonObject)
+
+    fun planSubmit(goal: String, steps: List<String>, mode: String = "execute"): String =
+        call("plan_submit", buildJsonObject {
+            put("goal", goal)
+            putJsonArray("steps") { steps.forEach { add(it) } }
+            put("mode", mode)
+        }).jsonObject["id"]?.jsonPrimitive?.contentOrNull
+            ?: throw RemoteError("PC did not return a plan id.")
+
+    fun jobEvents(id: String, after: Long = 0): RemoteEvents {
+        val o = call("job_events", buildJsonObject {
+            put("id", id)
+            put("after", after)
+        }).jsonObject
+        val events = (o["events"] as? JsonArray)?.mapNotNull { el ->
+            val e = el as? JsonObject ?: return@mapNotNull null
+            RemoteEvent(
+                seq = e["seq"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null,
+                type = e["type"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                text = (e["text"] ?: e["message"])?.jsonPrimitive?.contentOrNull.orEmpty(),
+                ts = e["ts"]?.jsonPrimitive?.longOrNull ?: 0,
+            )
+        }.orEmpty()
+        return RemoteEvents(
+            events = events,
+            next = o["next"]?.jsonPrimitive?.longOrNull
+                ?: events.lastOrNull()?.seq ?: after,
+            done = o["done"]?.jsonPrimitive?.booleanOrNull == true,
+        )
+    }
+
+    fun mediaDownload(url: String, format: String = "mp4"): RemoteMedia {
+        val o = call("media_download", buildJsonObject {
+            put("url", url)
+            put("format", format)
+        }).jsonObject
+        return RemoteMedia(
+            id = o["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            title = o["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            size = o["size"]?.jsonPrimitive?.longOrNull ?: 0,
+            sha256 = o["sha256"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            transferToken = o["transfer_token"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            expires = o["expires"]?.jsonPrimitive?.longOrNull ?: 0,
+        )
+    }
+
+    fun fileChunk(token: String, offset: Long, length: Int): RemoteChunk {
+        require(token.isNotBlank()) { "A transfer token is required." }
+        require(offset >= 0) { "Invalid transfer offset." }
+        require(length in 1..256 * 1024) { "File chunks must be between 1 byte and 256 KiB." }
+        val o = call("file_chunk", buildJsonObject {
+            put("token", token)
+            put("offset", offset)
+            put("length", length)
+        }).jsonObject
+        val encoded = o["data"]?.jsonPrimitive?.contentOrNull
+            ?: o["chunk"]?.jsonPrimitive?.contentOrNull
+            ?: throw RemoteError("PC returned no chunk data.")
+        val bytes = runCatching { Base64.getDecoder().decode(encoded) }
+            .getOrElse { Base64.getUrlDecoder().decode(encoded.trimEnd('=')) }
+        return RemoteChunk(bytes, o["eof"]?.jsonPrimitive?.booleanOrNull == true)
+    }
+
+    /**
+     * Submit and poll until the job finishes (or [timeoutMs]). v2 servers are polled through
+     * job_events; v1 servers keep the original job endpoint. Event polling is additive and falls
+     * back to job polling if the feature is not actually implemented.
+     */
     fun runJob(prompt: String, mode: String? = null, timeoutMs: Long = 10 * 60_000, pollMs: Long = 1000,
-               onSubmitted: (String) -> Unit = {}, onUpdate: (RemoteJob) -> Unit = {}): RemoteJob {
+               onSubmitted: (String) -> Unit = {}, onUpdate: (RemoteJob) -> Unit = {},
+               onEvent: ((RemoteEvent) -> Unit)? = null): RemoteJob {
         val id = submit(prompt, mode)
         onSubmitted(id)
         val end = System.currentTimeMillis() + timeoutMs
+        val features = runCatching { status().features }.getOrDefault(emptySet())
+        if ("job_events" in features) {
+            runCatching {
+                var after = 0L
+                while (true) {
+                    val page = jobEvents(id, after)
+                    page.events.forEach { event ->
+                        if (event.seq > after) {
+                            after = event.seq
+                            onEvent?.invoke(event)
+                        }
+                    }
+                    if (page.done) {
+                        val j = job(id); onUpdate(j)
+                        if (j.status in TERMINAL_JOB_STATES) return j
+                    }
+                    if (System.currentTimeMillis() > end) throw RemoteError("Timed out waiting for job $id")
+                    Thread.sleep(pollMs)
+                }
+                @Suppress("UNREACHABLE_CODE")
+                error("unreachable")
+            }.onFailure { error ->
+                // A server that advertises but does not implement job_events is still usable through
+                // the v1 job endpoint. Connection/authentication errors are handled by submit().
+                if (error is RemoteError && error.message?.contains("Timed out") == true) throw error
+            }
+        }
         while (true) {
             val j = job(id); onUpdate(j)
             if (j.status in TERMINAL_JOB_STATES) return j
@@ -183,10 +338,43 @@ class RemoteClient(
         }
     }
 
-    private fun parseJob(o: JsonObject) = RemoteJob(
-        o["id"]?.jsonPrimitive?.content.orEmpty(), o["prompt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-        o["mode"]?.jsonPrimitive?.contentOrNull.orEmpty(), o["status"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-        o["progress"]?.jsonPrimitive?.contentOrNull.orEmpty(), o["result"]?.jsonPrimitive?.contentOrNull, o["error"]?.jsonPrimitive?.contentOrNull)
+    private fun parseStep(o: JsonObject) = RemoteStep(
+        id = o["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        idx = o["idx"]?.jsonPrimitive?.intOrNull ?: 0,
+        title = o["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        status = o["status"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        result = o["result"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+    )
+
+    private fun parseJob(o: JsonObject): RemoteJob {
+        val steps = (o["steps"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(::parseStep) }.orEmpty()
+        return RemoteJob(
+            id = o["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            prompt = o["prompt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            mode = o["mode"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            status = o["status"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            progress = o["progress"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            result = o["result"]?.jsonPrimitive?.contentOrNull,
+            error = o["error"]?.jsonPrimitive?.contentOrNull,
+            outputTail = o["output_tail"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            planId = (o["plan_id"] ?: o["planId"])?.jsonPrimitive?.contentOrNull,
+            steps = steps,
+            created = o["created"]?.jsonPrimitive?.longOrNull ?: 0,
+            finished = o["finished"]?.jsonPrimitive?.longOrNull,
+        )
+    }
+
+    private fun parsePlan(o: JsonObject): RemotePlan {
+        val steps = (o["steps"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(::parseStep) }.orEmpty()
+        return RemotePlan(
+            id = o["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            goal = o["goal"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            status = o["status"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            createdAt = o["created"]?.jsonPrimitive?.longOrNull
+                ?: o["ts"]?.jsonPrimitive?.longOrNull ?: 0,
+            steps = steps,
+        )
+    }
 
     companion object {
         val TERMINAL_JOB_STATES = setOf("done", "error", "cancelled", "canceled")

@@ -98,9 +98,14 @@ class MainViewModel(app: android.app.Application) : AndroidViewModel(app) {
                     k.store.addMessage("assistant", answer)
                     answer
                 } else {
-                    val job = pc.runJob(prompt, m, onUpdate = { u ->
-                        progress(u.progress.ifBlank { "PC job ${u.id}: ${u.status}" })
-                    })
+                    val job = pc.runJob(prompt, m,
+                        onUpdate = { u ->
+                            progress(u.progress.ifBlank { "PC job ${u.id}: ${u.status}" })
+                        },
+                        onEvent = { event ->
+                            if (event.text.isNotBlank())
+                                progress("PC ${event.type}: ${event.text}".trim())
+                        })
                     if (job.status != "done") throw IllegalStateException(
                         job.error ?: "PC job ${job.id} ended with status '${job.status}'.")
                     val answer = job.result.orEmpty().ifBlank { "(no reply)" }
@@ -1747,6 +1752,11 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
                                 onSubmitted = { id -> scope.launch { activeJobId = id } },
                                 onUpdate = { u ->
                                     scope.launch { status = "PC job ${u.id}: ${u.status} ${u.progress}".trim() }
+                                },
+                                onEvent = { event ->
+                                    if (event.text.isNotBlank()) scope.launch {
+                                        status = "PC ${event.type}: ${event.text}".trim()
+                                    }
                                 })
                             val js = c.jobs()
                             scope.launch {
@@ -1811,6 +1821,12 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
                         Text(j.progress.take(160), style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                    if (!j.planId.isNullOrBlank()) {
+                        Text("Plan ${j.planId} · ${j.steps.count { it.status == "done" }}/${j.steps.size} steps",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                 }
             }

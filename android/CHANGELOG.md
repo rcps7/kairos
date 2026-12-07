@@ -1,5 +1,13 @@
 # KAIROS for Android — Changelog
 
+## Unreleased
+
+- Remote v2 client: `/v1/hello` capability negotiation, v1 fallback, job events cursor,
+  cooperative cancel, durable PC plans, plan submission and bounded media transfer chunks.
+- PC job/plan records now retain plan id, steps, output tail and timestamps; v1 job polling remains
+  the fallback when the PC does not advertise `job_events`.
+- Remote Chat and the PC screen display live v2 progress events.
+
 ## 0.16.7-android.3 (versionCode 5)
 
 - **full build only:** More → App update checks GitHub Releases, verifies the release SHA-256

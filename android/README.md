@@ -134,8 +134,10 @@ location** (Android's folder picker; no broad storage permission is requested).
 The Android app and the desktop app are released independently. Compatibility is a
 property of the **remote protocol**, not of matching UI version numbers:
 
-- The current PC-remote client speaks protocol **v1** and is tested against the
-  desktop remote server in `kairos/remote_api.py`.
+- The PC-remote client keeps the **v1** envelope and operations, and adds the additive
+  **v2** features: `/v1/hello` capability discovery, `job_events`, `cancel`, `plans`,
+  `plan`, `plan_submit`, `media_download` and bounded `file_chunk`.
+- An old PC without those capabilities still works through the v1 job polling path.
 - The Android `versionName` uses the desktop base it was branched from
   (`0.16.7-android.3`), so the two version strings are expected to differ.
 - The pairing link, HKDF key derivation, AES-256-GCM envelope and test vector are
