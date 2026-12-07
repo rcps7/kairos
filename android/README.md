@@ -138,6 +138,8 @@ property of the **remote protocol**, not of matching UI version numbers:
   **v2** features: `/v1/hello` capability discovery, `job_events`, `cancel`, `plans`,
   `plan`, `plan_submit`, `media_download` and bounded `file_chunk`.
 - An old PC without those capabilities still works through the v1 job polling path.
+- `RemoteTest` includes an optional real v2 interop test:
+  `KAIROS_DESKTOP_V2_REPO=/path/to/desktop KAIROS_PYTHON=python gradle testFullDebugUnitTest --tests org.kairos.agent.RemoteTest`.
 - The Android `versionName` uses the desktop base it was branched from
   (`0.16.7-android.3`), so the two version strings are expected to differ.
 - The pairing link, HKDF key derivation, AES-256-GCM envelope and test vector are

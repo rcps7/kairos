@@ -178,6 +178,45 @@ class RemoteTest {
         } finally { s.shutdown() }
     }
 
+    /**
+     * Optional real v2 interop. Set KAIROS_DESKTOP_V2_REPO to the desktop checkout; CI without that
+     * checkout skips this test while the v1 interop test still runs.
+     */
+    @Test fun interopWithDesktopV2Server() {
+        val configured = System.getenv("KAIROS_DESKTOP_V2_REPO")
+        assumeTrue("KAIROS_DESKTOP_V2_REPO is not set", !configured.isNullOrBlank())
+        val repo = File(configured!!).canonicalFile
+        assumeTrue(File(repo, "kairos/remote_api.py").isFile)
+        val py = System.getenv("KAIROS_PYTHON") ?: "python3"
+        assumeTrue(runCatching { ProcessBuilder(py, "-c", "import cryptography").start().waitFor() == 0 }.getOrDefault(false))
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        val proc = ProcessBuilder(py, "-m", "kairos.remote_api", "serve-test", "--host", "127.0.0.1", "--port", "$port", "--secret", secret)
+            .directory(repo).redirectErrorStream(true).start()
+        try {
+            val line = proc.inputStream.bufferedReader().readLine()
+            assertTrue("server output: $line", line?.contains("test server") == true)
+            val c = RemoteClient(Pairing("127.0.0.1", port, secret, "PC"))
+            assertEquals(2, c.hello().protocol)
+            assertTrue("job_events" in c.hello().features)
+            val events = mutableListOf<RemoteEvent>()
+            val j = c.runJob("build the report", "execute", pollMs = 100, onEvent = { events += it })
+            assertEquals("done", j.status)
+            assertEquals("done [execute]: build the report", j.result)
+            assertTrue("progress event expected", events.any { it.type == "progress" })
+
+            val jobId = c.planSubmit("ship it", listOf("one", "two", "three"))
+            var planJob = c.job(jobId)
+            for (i in 0 until 50) {
+                if (planJob.status in setOf("done", "error", "cancelled")) break
+                Thread.sleep(100)
+                planJob = c.job(jobId)
+            }
+            assertEquals("done", planJob.status)
+            assertTrue(!planJob.planId.isNullOrBlank())
+            assertEquals(3, planJob.steps.size)
+        } finally { proc.destroy(); proc.waitFor(5, TimeUnit.SECONDS) }
+    }
+
     /** Runs the real desktop server (kairos/remote_api.py serve-test) when Python + cryptography exist. */
     @Test fun interopWithDesktopServer() {
         val repo = File("../..").canonicalFile
