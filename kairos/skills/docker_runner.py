@@ -29,13 +29,16 @@ def available() -> bool:
 
 
 def run_skill_docker(skill_path, engine, args=None, timeout: float = 60.0,
-                     image: str = DEFAULT_IMAGE) -> str:
+                     image: str = DEFAULT_IMAGE, permissions=None) -> str:
     if not available():
         raise SandboxUnavailable("Docker is not available")
     repo = _install_root()
     cmd = [
         "docker", "run", "-i", "--rm", "--network", "none",
-        "--cpus", "1", "-m", "512m",
+        "--cpus", "1", "-m", "512m", "--pids-limit", "64",
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
+        "-e", "PYTHONDONTWRITEBYTECODE=1",
         "-v", f"{repo}:/app:ro",
         "-v", f"{skill_path}:/skill.py:ro",
         "-w", "/app",
@@ -46,4 +49,4 @@ def run_skill_docker(skill_path, engine, args=None, timeout: float = 60.0,
                                 stderr=subprocess.DEVNULL, text=True)
     except OSError as e:
         raise SandboxUnavailable(str(e)) from e
-    return pump_rpc(proc, engine, timeout)
+    return pump_rpc(proc, engine, timeout, permissions=permissions)

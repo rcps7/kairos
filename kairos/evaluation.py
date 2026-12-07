@@ -213,6 +213,24 @@ def _check_continuity():
     assert config.DEFAULT_CONFIG["watchdog"]["restart_on_crash"] is True
 
 
+def _check_skill_bundles():
+    from kairos.skills.bundles import SkillBundleManager
+    from kairos.skills.manifest import validate_manifest
+    from kairos.skills.runner import allowed_methods
+    from kairos.win_job import WindowsJob
+    m = validate_manifest({"name": "demo", "version": "1.0.0",
+                           "entrypoint": "skill.py", "permissions": ["memory"]})
+    assert m["permissions"] == ["memory"]
+    try:
+        validate_manifest({"name": "../bad", "version": "1"})
+        raise AssertionError("bad skill name accepted")
+    except ValueError:
+        pass
+    assert allowed_methods({"memory"}) == {"add_memory", "recall"}
+    assert hasattr(SkillBundleManager, "install")
+    WindowsJob().close()
+
+
 def _check_local_models():
     from kairos import config
     from kairos.llm.client import LLMClient
@@ -336,6 +354,7 @@ CHECKS = [
     ("golden agent tasks", _check_golden_tasks),
     ("workflows & proactivity", _check_workflows),
     ("local models & routing", _check_local_models),
+    ("skill bundles & sandbox", _check_skill_bundles),
 ]
 
 

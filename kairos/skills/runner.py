@@ -26,6 +26,23 @@ logger = logging.getLogger(__name__)
 ALLOWED_METHODS = {"ask_llm", "search_web", "scrape_page", "learn_from_page",
                    "add_memory", "recall"}
 
+PERMISSION_METHODS = {
+    "llm": {"ask_llm"},
+    "network": {"search_web", "scrape_page", "learn_from_page"},
+    "memory": {"add_memory", "recall"},
+}
+
+
+def allowed_methods(permissions) -> set:
+    """Flat/legacy skills keep the historical allowlist; packaged skills are
+    restricted to their manifest permissions."""
+    if permissions is None:
+        return set(ALLOWED_METHODS)
+    out = set()
+    for perm in permissions:
+        out |= PERMISSION_METHODS.get(str(perm), set())
+    return out
+
 
 class SandboxUnavailable(RuntimeError):
     """Raised when the sandbox itself cannot run (not a skill error)."""
@@ -96,8 +113,9 @@ def _child_env():
     }
 
 
-def pump_rpc(proc, engine, timeout: float = 30.0) -> str:
+def pump_rpc(proc, engine, timeout: float = 30.0, permissions=None) -> str:
     """Serve a running child's stdio RPC requests until it returns a result."""
+    permitted = allowed_methods(permissions)
     killer = threading.Timer(timeout, proc.kill)
     killer.start()
     try:
@@ -120,8 +138,9 @@ def pump_rpc(proc, engine, timeout: float = 30.0) -> str:
                 method = rpc.get("method")
                 a = rpc.get("args", {})
                 try:
-                    if method not in ALLOWED_METHODS:
-                        raise PermissionError(f"method '{method}' is not allowed")
+                    if method not in permitted:
+                        raise PermissionError(
+                            f"skill permission denied for method '{method}'")
                     result = getattr(engine, method)(**a)
                     if not isinstance(result, (str, int, float, bool, type(None))):
                         result = str(result)
@@ -144,7 +163,8 @@ def pump_rpc(proc, engine, timeout: float = 30.0) -> str:
             pass
 
 
-def run_skill_sandboxed(skill_path, engine, args=None, timeout: float = 30.0) -> str:
+def run_skill_sandboxed(skill_path, engine, args=None, timeout: float = 30.0,
+                        permissions=None) -> str:
     skill_path = Path(skill_path)
     with tempfile.TemporaryDirectory(prefix="kairos_skill_") as cwd:
         try:
@@ -157,4 +177,16 @@ def run_skill_sandboxed(skill_path, engine, args=None, timeout: float = 30.0) ->
             )
         except OSError as e:
             raise SandboxUnavailable(str(e)) from e
-        return pump_rpc(proc, engine, timeout)
+        job = None
+        try:
+            from kairos.win_job import WindowsJob
+            job = WindowsJob()
+            if job.assign(proc):
+                logger.debug("Skill subprocess assigned to Windows Job Object.")
+        except Exception:
+            job = None
+        try:
+            return pump_rpc(proc, engine, timeout, permissions=permissions)
+        finally:
+            if job:
+                job.close()

@@ -1,10 +1,12 @@
 import importlib
 import importlib.util
+import json
 import logging
 import traceback
 from pathlib import Path
 
 from .base import Skill
+from .bundles import SkillBundleManager
 from kairos import safety
 
 logger = logging.getLogger(__name__)
@@ -32,16 +34,23 @@ class SkillManager:
         self.skills_dir = Path(skills_dir)
         self.skills_dir.mkdir(parents=True, exist_ok=True)
         self.skills = {}
+        self.packages = {}
+        self.bundles = SkillBundleManager(self.skills_dir)
         self.error_sink = error_sink
         self._load_all()
 
     def _load_all(self):
+        self.skills.clear()
+        self.packages.clear()
         for py_file in self.skills_dir.glob("*.py"):
             if py_file.name.startswith("_"):
                 continue
             self.load_file(py_file)
+        for item in self.bundles.list():
+            entry = Path(item["path"]) / item["entrypoint"]
+            self.load_file(entry, manifest=item["manifest"], bundle=item)
 
-    def load_file(self, py_file: Path):
+    def load_file(self, py_file: Path, manifest=None, bundle=None):
         module_name = f"kairos_skill_{py_file.stem}"
         try:
             spec = importlib.util.spec_from_file_location(module_name, py_file)
@@ -50,8 +59,19 @@ class SkillManager:
             for attr in dir(module):
                 obj = getattr(module, attr)
                 if isinstance(obj, type) and issubclass(obj, Skill) and obj is not Skill:
-                    self.skills[obj.name] = obj()
-                    logger.info("Loaded skill: %s", obj.name)
+                    instance = obj()
+                    if manifest:
+                        instance.__manifest__ = manifest
+                        instance.__permissions__ = set(manifest.get("permissions") or [])
+                        instance.__packaged__ = True
+                        instance.__bundle_dir__ = str(py_file.parent)
+                        instance.__signed__ = bool((bundle or {}).get("signed"))
+                        self.packages[instance.name] = bundle
+                    else:
+                        instance.__permissions__ = None
+                        instance.__packaged__ = False
+                    self.skills[instance.name] = instance
+                    logger.info("Loaded skill: %s", instance.name)
         except Exception as exc:
             logger.error("Failed to load skill %s:\n%s", py_file, traceback.format_exc())
             if self.error_sink:
@@ -61,7 +81,15 @@ class SkillManager:
                     logger.exception("Skill error sink failed.")
 
     def list_skills(self) -> list:
-        return [{"name": s.name, "description": s.description} for s in self.skills.values()]
+        out = []
+        for s in self.skills.values():
+            manifest = getattr(s, "__manifest__", None) or {}
+            out.append({"name": s.name, "description": s.description,
+                        "version": manifest.get("version"),
+                        "permissions": manifest.get("permissions") or [],
+                        "signed": bool(getattr(s, "__signed__", False)),
+                        "packaged": bool(getattr(s, "__packaged__", False))})
+        return out
 
     def index(self, limit: int = 30) -> list:
         """Compact one-line skill index for progressive disclosure."""
@@ -75,8 +103,13 @@ class SkillManager:
         s = self.skills.get(name)
         if not s:
             return {"ok": False, "error": f"Skill '{name}' not found."}
+        manifest = getattr(s, "__manifest__", None) or {}
         return {"ok": True, "name": s.name, "description": s.description,
                 "uses_ui": bool(getattr(s, "uses_ui", False)),
+                "version": manifest.get("version"),
+                "permissions": manifest.get("permissions") or [],
+                "signed": bool(getattr(s, "__signed__", False)),
+                "packaged": bool(getattr(s, "__packaged__", False)),
                 "invoke": f'<tool name="run_skill">{{"name":"{s.name}"}}</tool>'}
 
     def list_files(self) -> list:
@@ -89,9 +122,9 @@ class SkillManager:
         return files
 
     def read_source(self, name: str) -> str:
-        """Return the source code of a skill by its name (file stem)."""
+        """Return the source code of a skill by its name."""
         try:
-            py_file = safety.confine_path(self.skills_dir, name)
+            py_file = self.source_path(name)
         except ValueError:
             return ""
         if py_file.exists():
@@ -99,17 +132,28 @@ class SkillManager:
         return ""
 
     def source_path(self, name: str) -> Path:
+        bundle = self.packages.get(name)
+        if bundle:
+            return Path(bundle["path"]) / bundle["entrypoint"]
         return safety.confine_path(self.skills_dir, name)
 
     def save_source(self, name: str, code: str) -> Path:
-        """Write a skill's source code to disk and reload it."""
+        """Write a flat skill's source code to disk and reload it."""
+        if name in self.packages:
+            raise PermissionError(
+                "Packaged skills are read-only. Duplicate the skill to edit a local copy.")
         py_file = safety.confine_path(self.skills_dir, name)
         py_file.write_text(code, encoding="utf-8")
         self.load_file(py_file)
         return py_file
 
     def delete_skill(self, name: str) -> str:
-        """Delete a skill's source file and unload it from memory."""
+        """Delete a flat skill or uninstall a packaged skill."""
+        bundle = self.packages.pop(name, None)
+        if bundle:
+            self.bundles.uninstall(bundle["name"], bundle.get("version"))
+            self.skills.pop(name, None)
+            return bundle.get("path", "")
         py_file = safety.confine_path(self.skills_dir, name)
         if py_file.exists():
             py_file.unlink()
@@ -124,13 +168,15 @@ class SkillManager:
         # Qt dialogs; they cannot be sandboxed.
         if sandbox and not getattr(skill, "uses_ui", False):
             path = self.source_path(name)
+            permissions = getattr(skill, "__permissions__", None)
             mode = ((getattr(engine, "config", {}) or {}).get("agent", {}) or {}).get(
                 "skill_sandbox", "subprocess")
             if mode == "docker":
                 try:
                     from .docker_runner import run_skill_docker, SandboxUnavailable
                     try:
-                        return run_skill_docker(path, engine, kwargs)
+                        return run_skill_docker(path, engine, kwargs,
+                                                permissions=permissions)
                     except SandboxUnavailable as e:
                         logger.warning("Docker sandbox unavailable (%s); using subprocess.", e)
                 except ImportError:
@@ -138,12 +184,32 @@ class SkillManager:
             try:
                 from .runner import run_skill_sandboxed, SandboxUnavailable
                 try:
-                    return run_skill_sandboxed(path, engine, kwargs)
+                    return run_skill_sandboxed(path, engine, kwargs,
+                                               permissions=permissions)
                 except SandboxUnavailable as e:
                     logger.warning("Skill sandbox unavailable (%s); running in-process.", e)
             except ImportError:
                 pass
         return skill.run(engine, **kwargs)
+
+    def install_bundle(self, bundle_path, signature_path=None,
+                       allow_unsigned=False, trusted=False, pubkey_pem=None):
+        meta = self.bundles.install(bundle_path, signature_path,
+                                    allow_unsigned=allow_unsigned,
+                                    trusted=trusted, pubkey_pem=pubkey_pem)
+        self._load_all()
+        return meta
+
+    def list_bundles(self) -> list:
+        return self.bundles.list()
+
+    def revoke_bundle(self, name: str = None, digest: str = None):
+        self.bundles.revoke(name, digest)
+        self._load_all()
+
+    def lint_skill(self, name: str) -> dict:
+        from .lint import lint_skill
+        return lint_skill(self.source_path(name))
 
     def create_skill(self, name: str, description: str, code: str) -> Path:
         py_file = safety.confine_path(self.skills_dir, name)

@@ -373,6 +373,54 @@ removed and the skill is unloaded from memory.
 
 ---
 
+## Skill Bundles & Sandbox 2.0
+
+Skills can also be installed as versioned bundles under
+`<storage_root>/Kairos/Skills/packages/<name>/<version>/`.
+
+A bundle is a ZIP containing:
+
+```text
+skill.json        # manifest
+skill.py          # entrypoint
+tests/            # optional
+README.md         # optional
+```
+
+Manifest example:
+
+```json
+{
+  "manifest_version": 1,
+  "name": "demo_skill",
+  "version": "1.0.0",
+  "description": "What it does",
+  "author": "Author",
+  "entrypoint": "skill.py",
+  "permissions": ["llm", "memory", "network"]
+}
+```
+
+- Bundles must be signed with Ed25519 (`.zip.sig`) unless the user explicitly
+  trusts an unsigned bundle.
+- Installation requires an explicit trust confirmation; the GUI lists the
+  declared permissions.
+- Signed package sources are read-only in the editor.
+- Revoked bundles/name/digests are refused on load and install.
+- Packaged skill RPC is limited to declared permissions:
+  `llm`, `network`, `memory`, `files_read`, `files_write`, `serial`, `browser`,
+  `artifact`, `shell`.
+- Docker sandbox: `--network none`, read-only filesystem, `--cap-drop ALL`,
+  `no-new-privileges`, CPU/memory/PID limits and a small tmpfs.
+- Windows subprocesses are assigned to a Job Object so the process tree is
+  terminated together.
+- **Skills → Install bundle…** installs; **Validate** runs the lint/test harness.
+- CLI lint: `python -m kairos.skills.lint <skill.py>`.
+- A signed static marketplace index is supported by
+  `kairos.skills.marketplace`.
+
+---
+
 ## Agent Characters
 
 An **Agent Character** is a selectable persona that controls *how* KAIROS behaves.
@@ -1447,6 +1495,12 @@ Location: `%USERPROFILE%\.kairos\config.json`
     "enabled": true,
     "allow_svg": true
   },
+  "skills": {
+    "allow_unsigned": false,
+    "require_signature": true,
+    "marketplace_index": null,
+    "trusted_pubkey_pem": null
+  },
   "mcp": {
     "enabled": false,
     "servers": {},
@@ -1483,6 +1537,7 @@ Location: `%USERPROFILE%\.kairos\config.json`
 - `remote.*` — mobile companion endpoint (disabled by default; LAN-only). `allow_chat`, `allow_plan`, `allow_execute`, `allow_kill` and `allow_media_transfer` are enforced server-side; `device_name`/`last_seen` are display metadata. `remote.secret` lives in the keyring (`remote_secret`) and is never written to JSON.
 - `browser.*` — Browser Agent (disabled by default): `enabled`, `mode` (launch/attach/ask), `selected`, `executable`, `channel`, `attach_url`, `headless`, `allow_js_eval`, `allow_uploads`, `vision_assist`, `captcha.mode`.
 - `artifacts.*` — drawing/document output (enabled by default).
+- `skills.*` — signed bundle policy: `allow_unsigned`, `require_signature`, optional marketplace index/pubkey.
 - `mcp.server.*` — expose Kairos as an MCP server (`enabled`, `expose_resources`, `expose_prompts`).
 
 All secrets are `null` in the file and live in the OS keyring (service `kairos`):
@@ -1541,6 +1596,10 @@ kairos/
 │   │   └── serial_manager.py
 │   ├── skills/                 # skill system
 │   │   ├── base.py
+│   │   ├── bundles.py          # signed bundle install/revoke
+│   │   ├── manifest.py         # manifest + permissions
+│   │   ├── lint.py             # lint/test harness
+│   │   ├── marketplace.py      # signed static index
 │   │   └── __init__.py
 │   └── gui/                    # PySide6 GUI
 │       └── main_window.py

@@ -24,7 +24,7 @@ security model, the hardening measures in place, and how to report issues.
 | Area | Measure |
 |------|---------|
 | Telegram | **Manual allowlist** of user IDs; every command and button is authorized. |
-| Skills | Name validation + path confinement; subprocess sandbox; whitelisted engine RPC. |
+| Skills | Name validation + path confinement; signed versioned bundles; manifest permission gates; read-only package sources; revoke list; subprocess/Docker sandbox with no network/read-only/caps/CPU/memory/PID limits; Windows Job Object process-tree containment; lint/test harness; signed static marketplace index. |
 | Secrets | Central registry; keyring-only; never persisted on keyring failure; config ACL-restricted. |
 | Config | Atomic writes (tmp + replace) under a lock; recursive default backfill; every known secret scrubbed before JSON. |
 | Web | SSRF policy blocks loopback/RFC1918/link-local/metadata for scrape/learn/browser navigation; redirects revalidated. |

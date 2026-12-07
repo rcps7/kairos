@@ -230,6 +230,12 @@ DEFAULT_CONFIG = {
         "allow_svg": True,
         "max_bytes": 2000000
     },
+    "skills": {
+        "allow_unsigned": False,
+        "require_signature": True,
+        "marketplace_index": None,
+        "trusted_pubkey_pem": None
+    },
     "scheduler": {
         "enabled": True,
         "poll_seconds": 5

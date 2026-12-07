@@ -1,6 +1,7 @@
 import html
 import json
 import math
+import os
 import sys
 import time
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
@@ -642,10 +643,16 @@ class SkillDialog(QDialog):
         layout.setContentsMargins(0, 6, 0, 0)
         refresh = QPushButton("Refresh")
         refresh.clicked.connect(self.refresh_tree)
+        install = QPushButton("Install bundle\u2026")
+        install.clicked.connect(self._install_bundle)
+        validate = QPushButton("Validate")
+        validate.clicked.connect(self._validate_skill)
         self.delete_btn = QPushButton("Delete")
         self.delete_btn.setStyleSheet(f"background-color: {RED}; color: white;")
         self.delete_btn.clicked.connect(self._delete_skill)
         layout.addWidget(refresh)
+        layout.addWidget(install)
+        layout.addWidget(validate)
         layout.addWidget(self.delete_btn)
         return w
 
@@ -677,6 +684,52 @@ class SkillDialog(QDialog):
             return
         self._on_select()
         self._run_skill()
+
+    def _install_bundle(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Install skill bundle",
+                                              "", "Skill bundles (*.zip)")
+        if not path:
+            return
+        sig = path + ".sig"
+        sig_path = sig if os.path.exists(sig) else None
+        allow_unsigned = False
+        if not sig_path:
+            allow_unsigned = QMessageBox.question(
+                self, "Unsigned skill bundle",
+                "This bundle has no signature. Install it anyway?",
+                QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes
+            if not allow_unsigned:
+                return
+        try:
+            manifest = self.engine.skills.install_bundle(
+                path, sig_path, allow_unsigned=allow_unsigned, trusted=True)
+            perms = ", ".join(manifest.get("manifest", {}).get("permissions") or []) or "none"
+            QMessageBox.information(
+                self, "Skill installed",
+                f"{manifest['name']} {manifest['version']} installed.\n"
+                f"Permissions: {perms}\nSigned: {manifest.get('signed')}")
+        except Exception as e:
+            QMessageBox.warning(self, "Install failed", str(e))
+        self.refresh_tree()
+        self.refresh_status_bar()
+
+    def _validate_skill(self):
+        item = self.tree.currentItem()
+        if not item:
+            QMessageBox.warning(self, "Skills", "Select a skill first.")
+            return
+        name = item.data(0, Qt.UserRole)
+        try:
+            result = self.engine.skills.lint_skill(name)
+        except Exception as e:
+            QMessageBox.warning(self, "Skills", str(e))
+            return
+        text = ("OK" if result.get("ok") else "FAILED")
+        if result.get("errors"):
+            text += "\nErrors:\n" + "\n".join(result["errors"])
+        if result.get("warnings"):
+            text += "\nWarnings:\n" + "\n".join(result["warnings"])
+        QMessageBox.information(self, f"Validate {name}", text)
 
     def _new_skill(self):
         name, ok = self._input("New Skill", "Skill name (lowercase, underscores):")
