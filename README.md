@@ -892,6 +892,45 @@ trade quality against token cost.
 
 ---
 
+## Local Models & Routing
+
+KAIROS works with local OpenAI-compatible servers as well as remote providers.
+
+Built-in presets:
+
+| Provider | Endpoint | Notes |
+|---|---|---|
+| Ollama | `http://127.0.0.1:11434/v1/chat/completions` | keyless |
+| LM Studio | `http://127.0.0.1:1234/v1/chat/completions` | keyless |
+| llama.cpp | `http://127.0.0.1:8080/v1/chat/completions` | keyless |
+
+Local providers do not require an API key. **Provider → Probe active provider
+capabilities** (Agent Settings) checks `/models`, measures latency and infers
+local/tools/vision/context metadata.
+
+### Routing
+Under `llm.routing`:
+
+```json
+{
+  "enabled": true,
+  "mode": "manual",
+  "privacy_mode": false,
+  "fallback_chain": ["ollama", "openai", "deepseek"],
+  "costs": {"openai": 0.002, "deepseek": 0.0005, "ollama": 0}
+}
+```
+
+- `mode`: `manual`, `local_first`, `cost` or `latency`.
+- `privacy_mode`: only local providers are eligible.
+- `fallback_chain`: ordered provider candidates; failed providers are skipped.
+- `offline_mode`: disables remote providers and web/media/learn tools.
+
+Planner/executor routing (`agent.routing`) takes precedence when a role has an
+explicit provider.
+
+---
+
 ## Workflows & Proactivity
 
 Open **Agent → Workflows & Proactivity…** to create durable automations.
@@ -1276,6 +1315,17 @@ Location: `%USERPROFILE%\.kairos\config.json`
       "model": "kimi-k3"
     }
   },
+  "llm": {
+    "offline_mode": false,
+    "routing": {
+      "enabled": false,
+      "mode": "manual",
+      "privacy_mode": false,
+      "fallback_chain": [],
+      "costs": {},
+      "local_providers": []
+    }
+  },
   "peripherals": {
     "default_baud": 115200
   },
@@ -1409,6 +1459,8 @@ Location: `%USERPROFILE%\.kairos\config.json`
 - `storage_root` — drive/folder for knowledge, media, and skills.
 - `retention_days` — data older than this is flagged for deletion.
 - `active_llm` — currently selected provider.
+- `llm.offline_mode` — disable remote providers and web/media tools.
+- `llm.routing.*` — provider ordering/fallback, `mode` (`manual`, `local_first`, `cost`, `latency`), `privacy_mode`, `fallback_chain` and per-provider `costs`.
 - `active_character` — id of the active Agent Character (see [Agent Characters](#agent-characters)).
 - `character.dir_name` — folder under `<storage_root>/Kairos/` holding character profiles.
 - `agent.mode` — default chat mode: `chat`, `plan`, or `execute`.

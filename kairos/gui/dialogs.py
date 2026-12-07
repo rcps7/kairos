@@ -97,7 +97,7 @@ class ProviderDialog(QDialog):
         self.active_label.setText(active or "None")
         for pid, p in providers.items():
             model = p.get("model", "")
-            key = "key OK" if p.get("api_key") else "NO KEY"
+            key = "local" if p.get("local") else ("key OK" if p.get("api_key") else "NO KEY")
             vision = " | vision" if p.get("vision") else ""
             native = "" if p.get("native_tools", True) else " | text-tools"
             marker = " * " if pid == active else "   "
@@ -119,7 +119,8 @@ class ProviderDialog(QDialog):
         dlg = ProviderEditDialog(self)
         if dlg.exec():
             self.engine.llm.add_provider(dlg.provider_id, dlg.api_url, dlg.api_key,
-                                         dlg.model, dlg.vision, dlg.native_tools)
+                                         dlg.model, dlg.vision, dlg.native_tools,
+                                         local=dlg.local_provider)
             self.refresh()
 
     def set_active(self):
@@ -156,12 +157,14 @@ class ProviderEditDialog(QDialog):
         self.vision_check = QCheckBox("Vision-capable (accepts images)")
         self.native_check = QCheckBox("Supports native tool-calling")
         self.native_check.setChecked(True)
+        self.local_check = QCheckBox("Local provider (no API key required)")
         layout.addRow("Provider ID:", self.id_edit)
         layout.addRow("API URL:", self.url_edit)
         layout.addRow("API Key:", self.key_edit)
         layout.addRow("Model:", self.model_edit)
         layout.addRow(self.vision_check)
         layout.addRow(self.native_check)
+        layout.addRow(self.local_check)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -174,6 +177,7 @@ class ProviderEditDialog(QDialog):
         self.model = self.model_edit.text().strip()
         self.vision = self.vision_check.isChecked()
         self.native_tools = self.native_check.isChecked()
+        self.local_provider = self.local_check.isChecked()
         if not self.provider_id or not self.api_url:
             QMessageBox.warning(self, "Kairos", "Provider ID and API URL are required.")
             return
@@ -2041,6 +2045,28 @@ class AgentSettingsDialog(QDialog):
         rf.addRow("Executor model:", self.executor_model)
         layout.addWidget(routing)
 
+        llm_routing = QGroupBox("LLM routing / local models")
+        lrf = QFormLayout(llm_routing)
+        lcfg = cfg.get("llm", {}) or {}
+        lr = lcfg.get("routing", {}) or {}
+        self.offline_mode = QCheckBox("Offline mode (local providers only; disable web tools)")
+        self.offline_mode.setChecked(bool(lcfg.get("offline_mode", False)))
+        self.llm_privacy = QCheckBox("Privacy mode (local providers only)")
+        self.llm_privacy.setChecked(bool(lr.get("privacy_mode", False)))
+        self.llm_mode = QComboBox()
+        self.llm_mode.addItems(["manual", "local_first", "cost", "latency"])
+        self.llm_mode.setCurrentText(str(lr.get("mode") or "manual"))
+        self.llm_chain = QLineEdit(", ".join(lr.get("fallback_chain") or []))
+        self.llm_chain.setPlaceholderText("optional ordered provider IDs, e.g. ollama, openai")
+        self.probe_btn = QPushButton("Probe active provider capabilities")
+        self.probe_btn.clicked.connect(self._probe_provider)
+        lrf.addRow(self.offline_mode)
+        lrf.addRow(self.llm_privacy)
+        lrf.addRow("Routing mode:", self.llm_mode)
+        lrf.addRow("Fallback chain:", self.llm_chain)
+        lrf.addRow(self.probe_btn)
+        layout.addWidget(llm_routing)
+
         mcp = QGroupBox("MCP")
         mf = QVBoxLayout(mcp)
         self.mcp_enabled = QCheckBox("Enable MCP client (connect to external MCP servers)")
@@ -2107,6 +2133,29 @@ class AgentSettingsDialog(QDialog):
         btns.rejected.connect(self.reject)
         layout.addWidget(btns)
 
+    def _probe_provider(self):
+        try:
+            pid = self.engine.llm.active_provider
+            self.probe_btn.setEnabled(False)
+            self._probe_worker = ModelListWorker(self.engine, pid)
+            self._probe_worker.finished.connect(self._on_probe_done)
+            self._probe_worker.start()
+        except Exception as e:
+            self.probe_btn.setEnabled(True)
+            QMessageBox.warning(self, "Kairos", str(e))
+
+    def _on_probe_done(self, result):
+        self.probe_btn.setEnabled(True)
+        if result.get("ok"):
+            caps = result.get("capabilities") or {}
+            QMessageBox.information(
+                self, "Provider probe",
+                f"{result.get('provider')}: {len(result.get('models') or [])} models\n"
+                f"local={caps.get('local')} tools={caps.get('supports_tools')} "
+                f"vision={caps.get('vision')} latency={caps.get('latency_ms')}ms")
+        else:
+            QMessageBox.warning(self, "Provider probe", result.get("error", "failed"))
+
     def accept(self):
         import json as _json
         import keyring
@@ -2142,6 +2191,14 @@ class AgentSettingsDialog(QDialog):
                     "model": self.executor_model.text().strip() or None,
                 },
             }
+            lcfg = c.setdefault("llm", {})
+            lcfg["offline_mode"] = self.offline_mode.isChecked()
+            lr = lcfg.setdefault("routing", {})
+            lr["privacy_mode"] = self.llm_privacy.isChecked()
+            lr["mode"] = self.llm_mode.currentText()
+            lr["fallback_chain"] = [p.strip() for p in
+                                    self.llm_chain.text().replace(";", ",").split(",")
+                                    if p.strip()]
             a.setdefault("image", {})
             a["image"]["enabled"] = self.img_enabled.isChecked()
             a["image"]["api_url"] = self.img_url.text().strip()

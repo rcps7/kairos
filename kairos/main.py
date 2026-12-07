@@ -398,36 +398,45 @@ class KairosEngine:
     # ---- LLM ----
     def ask_llm(self, prompt: str, provider_id: str = None, system_prompt: str = None,
                 use_character: bool = True, with_tools: bool = False,
-                model: str = None) -> str:
-        try:
-            pid = provider_id or getattr(self.llm, "active_provider", None)
-            route_model = model or ((getattr(self.llm, "providers", {}) or {})
-                                    .get(pid, {}) or {}).get("model")
+                model: str = None, task: str = "chat") -> str:
+        if use_character:
+            system_prompt = self.current_system_prompt(
+                system_prompt, with_tools=with_tools
+            )
+        chain = [provider_id] if provider_id else self.provider_chain(task)
+        if not chain:
+            raise RuntimeError(
+                "No eligible LLM provider for this request. Check offline mode, "
+                "privacy mode and the fallback chain.")
+        last_error = None
+        for idx, pid in enumerate(chain):
+            route_model = model if (idx == 0 or len(chain) == 1) else None
+            route_model = route_model or ((getattr(self.llm, "providers", {}) or {})
+                                          .get(pid, {}) or {}).get("model")
             bstat = self.budget_status(pid, route_model)
             if bstat.get("blocked"):
-                raise RuntimeError(
-                    f"Token budget exceeded ({bstat.get('scope')}: "
-                    f"{bstat.get('used')}/{bstat.get('limit')}). "
-                    "Raise or disable the budget in Agent Settings.")
+                last_error = RuntimeError(
+                    f"Token budget exceeded for {pid} ({bstat.get('scope')}: "
+                    f"{bstat.get('used')}/{bstat.get('limit')}).")
+                continue
             if bstat.get("warning"):
                 logger.warning("Token budget at %s/%s (%s).", bstat.get("used"),
                                bstat.get("limit"), bstat.get("scope"))
-            if use_character:
-                system_prompt = self.current_system_prompt(
-                    system_prompt, with_tools=with_tools
-                )
-            with self._llm_gate:
-                result = (
-                    self.llm.generate(prompt, system_prompt=system_prompt,
-                                      provider_id=provider_id, model=model)
-                    if system_prompt else self.llm.generate(
-                        prompt, provider_id=provider_id, model=model)
-                )
-                self._record_usage("chat")
-                return result
-        except Exception as e:
-            self.record_error("llm.generate", e)
-            raise
+            try:
+                with self._llm_gate:
+                    result = (
+                        self.llm.generate(prompt, system_prompt=system_prompt,
+                                          provider_id=pid, model=route_model)
+                        if system_prompt else self.llm.generate(
+                            prompt, provider_id=pid, model=route_model)
+                    )
+                    self._record_usage("chat")
+                    return result
+            except Exception as e:
+                last_error = e
+                self.record_error(f"llm.generate:{pid}", e)
+                logger.warning("Provider '%s' failed; trying fallback: %s", pid, e)
+        raise last_error or RuntimeError("All LLM providers failed.")
 
     def _record_usage(self, source: str = "chat"):
         u = getattr(self.llm, "last_usage", None)
@@ -1296,10 +1305,12 @@ class KairosEngine:
             if full_tools:
                 reply = self.ask_llm(conversation,
                                      system_prompt=self._agent_tool_protocol(),
-                                     provider_id=provider_id, model=model)
+                                     provider_id=provider_id, model=model,
+                                     task="executor")
             else:
                 reply = self.ask_llm(conversation, with_tools=True,
-                                     provider_id=provider_id, model=model)
+                                     provider_id=provider_id, model=model,
+                                     task="chat")
             clean, calls = parse_tool_calls(reply)
             if not calls:
                 return clean or reply
@@ -1685,6 +1696,61 @@ class KairosEngine:
         return {"provider": route.get("provider") or None,
                 "model": route.get("model") or None}
 
+    def offline_mode(self) -> bool:
+        return bool((self.config.get("llm", {}) or {}).get("offline_mode", False))
+
+    def provider_chain(self, task: str = "chat") -> list:
+        """Ordered provider candidates for a task (privacy/cost/latency/local)."""
+        providers = getattr(self.llm, "providers", {}) or {}
+        routing = ((self.config.get("llm", {}) or {}).get("routing", {}) or {})
+        chain = []
+        role = self.role_route(task)
+        if role.get("provider"):
+            chain.append(role["provider"])
+        for pid in routing.get("fallback_chain") or []:
+            if pid: chain.append(pid)
+        active = getattr(self.llm, "active_provider", None)
+        if active: chain.append(active)
+        if routing.get("enabled") and not chain:
+            chain.extend(providers.keys())
+        seen, ordered = set(), []
+        for pid in chain:
+            if pid in providers and pid not in seen:
+                seen.add(pid)
+                ordered.append(pid)
+        offline = self.offline_mode()
+        privacy = bool(routing.get("privacy_mode"))
+        local_ids = set(routing.get("local_providers") or [])
+        if offline or privacy:
+            ordered = [pid for pid in ordered
+                       if pid in local_ids or getattr(self.llm, "_is_local", lambda p: False)(providers[pid])]
+        mode = str(routing.get("mode") or "manual").lower()
+        if mode == "local_first":
+            ordered.sort(key=lambda pid: 0 if pid in local_ids or
+                         getattr(self.llm, "_is_local", lambda p: False)(providers[pid]) else 1)
+        elif mode == "cost":
+            costs = routing.get("costs", {}) or {}
+            ordered.sort(key=lambda pid: float(costs.get(pid, providers[pid].get(
+                "cost_per_1k", 0)) or 0))
+        elif mode == "latency":
+            ordered.sort(key=lambda pid: int((providers[pid].get("capabilities", {}) or {})
+                                             .get("latency_ms", 999999)))
+        return ordered
+
+    def probe_provider(self, provider_id: str = None) -> dict:
+        pid = provider_id or self.llm.active_provider
+        try:
+            caps = self.llm.probe(pid)
+            cfg = load_config()
+            prov = cfg.setdefault("llm_providers", {}).setdefault(pid, {})
+            prov["capabilities"] = caps
+            save_config(cfg)
+            self.config = load_config()
+            return {"ok": True, "provider": pid, "capabilities": caps}
+        except Exception as e:
+            self.record_error("llm.probe", e)
+            return {"ok": False, "provider": pid, "error": str(e)}
+
     def _decompose(self, goal: str, context: str = "") -> list:
         from kairos.planner import PLANNER_SYSTEM, plan_prompt
         _begin_engine_activity(self)
@@ -1692,7 +1758,7 @@ class KairosEngine:
             route = self.role_route("planner")
             raw = self.ask_llm(plan_prompt(goal, context), system_prompt=PLANNER_SYSTEM,
                                use_character=False, provider_id=route["provider"],
-                               model=route["model"])
+                               model=route["model"], task="planner")
         except Exception as e:
             self.record_error("agent.plan", e)
             return [f"Complete the goal: {goal}"]
@@ -1888,16 +1954,25 @@ class KairosEngine:
             self.record_error("llm.models", e)
             return {"ok": False, "provider": pid, "error": str(e),
                     "models": self.cached_models(pid)}
+        caps = {}
+        try:
+            caps = self.llm.probe(pid)
+        except Exception:
+            pass
         cfg = load_config()
         cfg.setdefault("llm_models_cache", {})[pid] = {
-            "fetched_at": time.time(), "models": models}
+            "fetched_at": time.time(), "models": models, "capabilities": caps}
+        if caps:
+            cfg.setdefault("llm_providers", {}).setdefault(pid, {})["capabilities"] = caps
         save_config(cfg)
         self.config = load_config()
-        return {"ok": True, "provider": pid, "models": models}
+        return {"ok": True, "provider": pid, "models": models, "capabilities": caps}
 
     # ---- Web ----
     def search_web(self, query: str, max_results: int = 10) -> list:
         self.require("web_search")
+        if self.offline_mode():
+            raise RuntimeError("Offline mode is enabled; web search is disabled.")
         try:
             return self.web_search.search(query, max_results=max_results)
         except Exception as e:
@@ -1905,6 +1980,8 @@ class KairosEngine:
             raise
 
     def scrape_page(self, url: str) -> dict:
+        if self.offline_mode():
+            raise RuntimeError("Offline mode is enabled; web scraping is disabled.")
         try:
             return self.web_scrape.fetch(url)
         except Exception as e:
@@ -1913,6 +1990,8 @@ class KairosEngine:
 
     def learn_from_page(self, url: str) -> dict:
         self.require("learn_web")
+        if self.offline_mode():
+            raise RuntimeError("Offline mode is enabled; web learning is disabled.")
         try:
             data = self.web_scrape.fetch(url)
             summary = summarize_with_llm(
@@ -1930,6 +2009,8 @@ class KairosEngine:
     # ---- Media ----
     def download_media(self, url: str, fmt: str = "mp4") -> dict:
         self.require("download_media")
+        if self.offline_mode():
+            raise RuntimeError("Offline mode is enabled; media download is disabled.")
         try:
             return self.downloader.download(url, fmt)
         except Exception as e:
@@ -2495,6 +2576,33 @@ LLM_PRESETS = [
         "api_url": "https://api.groq.com/openai/v1/chat/completions",
         "model": "llama-3.3-70b-versatile",
     },
+    {
+        "id": "ollama",
+        "name": "Ollama (local)",
+        "api_url": "http://127.0.0.1:11434/v1/chat/completions",
+        "model": "llama3.2",
+        "local": True,
+        "native_tools": True,
+        "cost_per_1k": 0.0,
+    },
+    {
+        "id": "lmstudio",
+        "name": "LM Studio (local)",
+        "api_url": "http://127.0.0.1:1234/v1/chat/completions",
+        "model": "local-model",
+        "local": True,
+        "native_tools": True,
+        "cost_per_1k": 0.0,
+    },
+    {
+        "id": "llamacpp",
+        "name": "llama.cpp (local)",
+        "api_url": "http://127.0.0.1:8080/v1/chat/completions",
+        "model": "local-model",
+        "local": True,
+        "native_tools": True,
+        "cost_per_1k": 0.0,
+    },
 ]
 
 # Curated fallback models used when a provider's /models endpoint is not
@@ -2508,6 +2616,9 @@ _FALLBACK_MODELS = {
     "openrouter": ["openrouter/auto"],
     "groq": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant",
              "mixtral-8x7b-32768", "gemma2-9b-it"],
+    "ollama": ["llama3.2", "llama3.1", "qwen2.5", "mistral", "gemma3", "llava"],
+    "lmstudio": ["local-model"],
+    "llamacpp": ["local-model"],
 }
 
 
@@ -2538,6 +2649,8 @@ class SetupDialog(QDialog):
         self.resize(520, 400)
         self.telegram_token = None
         self.llm = None  # dict {provider_id, api_url, api_key, model} or None
+        self.local_provider = False
+        self.native_tools = True
 
         self.setStyleSheet("""
             QDialog { background-color: #0d1117; }
@@ -2619,10 +2732,17 @@ class SetupDialog(QDialog):
             self.id_edit.setText(preset["id"])
             self.url_edit.setText(preset["api_url"])
             self.model_edit.setText(preset["model"])
+            self.local_provider = bool(preset.get("local"))
+            self.native_tools = bool(preset.get("native_tools", True))
+            self.key_edit.setPlaceholderText(
+                "Not required for a local provider" if self.local_provider else "Required")
         else:
             self.id_edit.setText("")
             self.url_edit.setText("")
             self.model_edit.setText("")
+            self.local_provider = False
+            self.native_tools = True
+            self.key_edit.setPlaceholderText("Required")
 
     def _skip_telegram(self):
         self.tg_edit.clear()
@@ -2639,7 +2759,7 @@ class SetupDialog(QDialog):
         self.telegram_token = token or None
 
         api_key = self.key_edit.text().strip()
-        if not api_key:
+        if not api_key and not self.local_provider:
             self.llm = None
         else:
             provider_id = self.id_edit.text().strip() or "custom"
@@ -2648,8 +2768,10 @@ class SetupDialog(QDialog):
             self.llm = {
                 "provider_id": provider_id,
                 "api_url": api_url,
-                "api_key": api_key,
+                "api_key": api_key or None,
                 "model": model,
+                "local": self.local_provider,
+                "native_tools": self.native_tools,
             }
         self.accept()
 
@@ -2668,6 +2790,8 @@ def prompt_for_setup(cfg: dict) -> bool:
             "api_url": dlg.llm["api_url"],
             "api_key": dlg.llm["api_key"],
             "model": dlg.llm["model"],
+            "local": bool(dlg.llm.get("local")),
+            "native_tools": bool(dlg.llm.get("native_tools", True)),
         }
         cfg["active_llm"] = pid
     save_config(cfg)
@@ -2676,7 +2800,7 @@ def prompt_for_setup(cfg: dict) -> bool:
 
 def has_llm_provider(cfg: dict) -> bool:
     providers = cfg.get("llm_providers", {})
-    return any(p.get("api_key") for p in providers.values())
+    return any(p.get("api_key") or p.get("local") for p in providers.values())
 
 
 def main():

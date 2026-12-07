@@ -213,6 +213,18 @@ def _check_continuity():
     assert config.DEFAULT_CONFIG["watchdog"]["restart_on_crash"] is True
 
 
+def _check_local_models():
+    from kairos import config
+    from kairos.llm.client import LLMClient
+    from kairos.main import LLM_PRESETS
+    ids = {p["id"] for p in LLM_PRESETS}
+    assert {"ollama", "lmstudio", "llamacpp"} <= ids
+    assert LLMClient._is_local({"api_url": "http://127.0.0.1:11434/v1/chat/completions"})
+    assert not LLMClient._is_local({"api_url": "https://api.openai.com/v1/chat/completions"})
+    llm_cfg = config.DEFAULT_CONFIG["llm"]
+    assert "routing" in llm_cfg and "offline_mode" in llm_cfg
+
+
 def _check_workflows():
     import tempfile
     from pathlib import Path
@@ -323,6 +335,7 @@ CHECKS = [
     ("progressive disclosure & routing", _check_progressive_disclosure),
     ("golden agent tasks", _check_golden_tasks),
     ("workflows & proactivity", _check_workflows),
+    ("local models & routing", _check_local_models),
 ]
 
 

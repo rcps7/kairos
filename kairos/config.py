@@ -55,6 +55,17 @@ DEFAULT_CONFIG = {
         "mode": "standard"
     },
     "llm_models_cache": {},
+    "llm": {
+        "offline_mode": False,
+        "routing": {
+            "enabled": False,
+            "mode": "manual",
+            "privacy_mode": False,
+            "fallback_chain": [],
+            "costs": {},
+            "local_providers": []
+        }
+    },
     "active_character": "general",
     "character": {
         "dir_name": "AGENT_CHARACTER"

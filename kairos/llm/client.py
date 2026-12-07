@@ -2,6 +2,7 @@ import base64
 import json
 import mimetypes
 import threading
+import time
 
 import httpx
 
@@ -25,6 +26,52 @@ class LLMClient:
     def get_active(self) -> dict:
         return self.providers.get(self.active_provider, {})
 
+    @staticmethod
+    def _is_local(provider: dict) -> bool:
+        p = provider or {}
+        if p.get("local") is True:
+            return True
+        url = str(p.get("api_url") or "").lower()
+        return any(h in url for h in ("127.0.0.1", "localhost", "0.0.0.0",
+                                      "11434", "1234", "8080"))
+
+    @staticmethod
+    def _headers(provider: dict) -> dict:
+        headers = {"Content-Type": "application/json"}
+        key = (provider or {}).get("api_key")
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        return headers
+
+    def _require_provider(self, pid: str) -> dict:
+        p = self.providers.get(pid)
+        if not p:
+            raise RuntimeError(f"LLM provider '{pid}' not configured.")
+        if not p.get("api_key") and not self._is_local(p):
+            raise RuntimeError(f"API key missing for provider '{pid}'.")
+        return p
+
+    def probe(self, provider_id: str = None, timeout: float = 15.0) -> dict:
+        """Probe a provider's models/latency and infer capabilities."""
+        pid = provider_id or self.active_provider
+        p = self._require_provider(pid)
+        started = time.time()
+        models = self.list_models(pid, timeout=timeout)
+        latency_ms = int((time.time() - started) * 1000)
+        name = " ".join(models + [str(p.get("model") or "")]).lower()
+        caps = {
+            "local": self._is_local(p),
+            "supports_tools": bool(p.get("native_tools", True)),
+            "vision": bool(p.get("vision", any(k in name for k in
+                                               ("vision", "llava", "vl-", "gemma3")))),
+            "context": int(p.get("context_tokens", 8192) or 8192),
+            "latency_ms": latency_ms,
+            "models": models,
+            "cost_per_1k": float(p.get("cost_per_1k", 0.0) or 0.0),
+        }
+        p["capabilities"] = caps
+        return caps
+
     def list_providers(self) -> list:
         return list(self.providers.keys())
 
@@ -45,13 +92,8 @@ class LLMClient:
     def list_models(self, provider_id: str = None, timeout: float = 30.0) -> list:
         """Fetch the available model ids from an OpenAI-compatible provider."""
         pid = provider_id or self.active_provider
-        p = self.providers.get(pid)
-        if not p:
-            raise RuntimeError(f"LLM provider '{pid}' not configured.")
-        if not p.get("api_key"):
-            raise RuntimeError(f"API key missing for provider '{pid}'.")
-        r = self.client.get(self.models_url(pid),
-                            headers={"Authorization": f"Bearer {p['api_key']}"},
+        p = self._require_provider(pid)
+        r = self.client.get(self.models_url(pid), headers=self._headers(p),
                             timeout=timeout)
         if r.status_code >= 400:
             raise RuntimeError(f"models {r.status_code} ({pid}): {r.text[:200]}")
@@ -91,7 +133,8 @@ class LLMClient:
         return True
 
     def add_provider(self, provider_id: str, api_url: str, api_key: str, model: str,
-                     vision: bool = False, native_tools: bool = True) -> bool:
+                     vision: bool = False, native_tools: bool = True,
+                     local: bool = False, cost_per_1k: float = 0.0) -> bool:
         cfg = config.load_config()
         providers = cfg.setdefault("llm_providers", {})
         providers[provider_id] = {
@@ -100,6 +143,8 @@ class LLMClient:
             "model": model,
             "vision": bool(vision),
             "native_tools": bool(native_tools),
+            "local": bool(local),
+            "cost_per_1k": float(cost_per_1k or 0.0),
         }
         config.save_config(cfg)
         self.providers = providers
@@ -120,16 +165,9 @@ class LLMClient:
 
     def generate(self, user_prompt: str, system_prompt: str = "You are a helpful assistant.", provider_id: str = None, model: str = None) -> str:
         pid = provider_id or self.active_provider
-        p = self.providers.get(pid)
-        if not p:
-            raise RuntimeError(f"LLM provider '{pid}' not configured.")
-        if not p.get("api_key"):
-            raise RuntimeError(f"API key missing for provider '{pid}'.")
+        p = self._require_provider(pid)
 
-        headers = {
-            "Authorization": f"Bearer {p['api_key']}",
-            "Content-Type": "application/json"
-        }
+        headers = self._headers(p)
         payload = {
             "model": model or p.get("model"),
             "messages": [
@@ -160,11 +198,7 @@ class LLMClient:
     def generate_with_images(self, user_prompt: str, image_paths, system_prompt: str = "You are a helpful assistant.", provider_id: str = None, model: str = None) -> str:
         """Send a text prompt plus one or more images (OpenAI-compatible format)."""
         pid = provider_id or self.active_provider
-        p = self.providers.get(pid)
-        if not p:
-            raise RuntimeError(f"LLM provider '{pid}' not configured.")
-        if not p.get("api_key"):
-            raise RuntimeError(f"API key missing for provider '{pid}'.")
+        p = self._require_provider(pid)
 
         content = [{"type": "text", "text": user_prompt}]
         for img in image_paths:
@@ -178,10 +212,7 @@ class LLMClient:
             except Exception:
                 continue
 
-        headers = {
-            "Authorization": f"Bearer {p['api_key']}",
-            "Content-Type": "application/json"
-        }
+        headers = self._headers(p)
         payload = {
             "model": model or p.get("model"),
             "messages": [
@@ -198,12 +229,8 @@ class LLMClient:
     def generate_messages(self, messages, tools=None, provider_id=None, model=None):
         """Low-level chat with an explicit message list; supports native tools."""
         pid = provider_id or self.active_provider
-        p = self.providers.get(pid)
-        if not p:
-            raise RuntimeError(f"LLM provider '{pid}' not configured.")
-        if not p.get("api_key"):
-            raise RuntimeError(f"API key missing for provider '{pid}'.")
-        headers = {"Authorization": f"Bearer {p['api_key']}", "Content-Type": "application/json"}
+        p = self._require_provider(pid)
+        headers = self._headers(p)
         payload = {"model": model or p.get("model"), "messages": messages}
         if tools:
             payload["tools"] = tools
@@ -228,12 +255,8 @@ class LLMClient:
                     provider_id: str = None, model: str = None):
         """Yield text deltas from an SSE chat stream (OpenAI-compatible)."""
         pid = provider_id or self.active_provider
-        p = self.providers.get(pid)
-        if not p:
-            raise RuntimeError(f"LLM provider '{pid}' not configured.")
-        if not p.get("api_key"):
-            raise RuntimeError(f"API key missing for provider '{pid}'.")
-        headers = {"Authorization": f"Bearer {p['api_key']}", "Content-Type": "application/json"}
+        p = self._require_provider(pid)
+        headers = self._headers(p)
         payload = {
             "model": model or p.get("model"),
             "messages": [
