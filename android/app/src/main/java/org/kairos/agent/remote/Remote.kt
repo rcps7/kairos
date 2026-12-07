@@ -221,7 +221,11 @@ class RemoteClient(
     /** Best-effort cancellation; servers that do not implement it return an error. */
     fun cancel(id: String): String {
         val result = call("cancel", buildJsonObject { put("id", id) })
-        return (result as? JsonPrimitive)?.contentOrNull ?: result.toString()
+        return when (result) {
+            is JsonPrimitive -> result.contentOrNull ?: result.toString()
+            is JsonObject -> result["status"]?.jsonPrimitive?.contentOrNull ?: result.toString()
+            else -> result.toString()
+        }
     }
 
     fun plans(): List<RemotePlan> =
