@@ -42,6 +42,7 @@ PROGRAM_FILES = [
     "requirements.txt",
     "requirements.lock",
     "run.bat",
+    "run_console.bat",
     "watchdog.bat",
     "kill.bat",
     "install.bat",
