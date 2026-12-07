@@ -1,6 +1,6 @@
 # KAIROS for Android — Changelog
 
-## Unreleased
+## 0.23.0-android.1 (versionCode 6)
 
 - Remote v2 client: `/v1/hello` capability negotiation, v1 fallback, job events cursor,
   cooperative cancel, durable PC plans, plan submission and bounded media transfer chunks.

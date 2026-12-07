@@ -1,0 +1,5 @@
+Remote v2 parity with v1 fallback: capability discovery, job events, cancel, PC plans and bounded
+media chunks. Persistent Room sessions restore the last chat and support New/Forget/Clear, separate
+Telegram, and configurable context compaction. New Operations screen with durable jobs, grouped
+redacted errors, local health, crash containment and stop-all-work. Signed self-update stays
+full-only; fdroid never self-updates.
