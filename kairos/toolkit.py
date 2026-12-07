@@ -92,6 +92,8 @@ TOOL_SCHEMAS = [
         {"goal": {"type": "string"}, "url": {"type": "string"}}, ["goal"]),
     _fn("google_search", "Search Google Drive files by name.",
         {"query": {"type": "string"}}, ["query"]),
+    _fn("google_calendar", "List upcoming Google Calendar events.",
+        {"limit": {"type": "integer"}, "calendar_id": {"type": "string"}}, []),
     _fn("delegate", "Delegate a task to a named sub-agent (researcher, coder, "
         "analyst, writer, planner).",
         {"agent": {"type": "string"}, "task": {"type": "string"}},
@@ -181,6 +183,7 @@ _CAP = {
     "browser_action": "learn_web",
     "computer_task": "learn_web",
     "google_search": None,
+    "google_calendar": None,
     "delegate": None,
     "git_status": "git_ops",
     "git_diff": "git_ops",
@@ -395,6 +398,10 @@ def execute(engine, name: str, args: dict) -> str:
     if name == "google_search":
         from kairos.connectors import google as g
         return g.search_files(args.get("query", ""))
+    if name == "google_calendar":
+        from kairos.connectors import google as g
+        return g.list_events(int(args.get("limit", 10) or 10),
+                             calendar_id=args.get("calendar_id") or "primary")
     if name == "browser_action":
         from kairos import browser
         return browser.run_actions(args.get("url", ""), args.get("actions") or [])

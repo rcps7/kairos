@@ -48,6 +48,7 @@ from kairos.tracing import SpanStore
 from kairos.watchdog import (HEARTBEAT_FILE, KILLSWITCH_FILE, PID_FILE,
                              TOKEN_FILE, ensure_running as ensure_watchdog)
 from kairos.web import WebSearcher, WebScraper, summarize_with_llm
+from kairos.workflows import WorkflowEngine, WorkflowStore
 
 logger = logging.getLogger(__name__)
 
@@ -175,6 +176,10 @@ class KairosEngine:
         self.scheduler = SchedulerStore()
         self.planner = PlannerStore()
         self.playbooks = PlaybookStore()
+        self.workflow_store = WorkflowStore()
+        self.workflow_engine = WorkflowEngine(
+            self, self.workflow_store,
+            int((self.config.get("workflows", {}) or {}).get("poll_seconds", 5) or 5))
         self.tracing = SpanStore()
         self.scheduler_loop = None
         if not headless and (self.config.get("scheduler", {}) or {}).get("enabled", True):
@@ -227,6 +232,16 @@ class KairosEngine:
         if not headless:
             self._write_pid()
             self._start_heartbeat()
+            try:
+                if (self.config.get("workflows", {}) or {}).get("enabled", True):
+                    daily = ((self.config.get("proactivity", {}) or {})
+                             .get("daily_briefing", {}) or {})
+                    if daily.get("enabled", False):
+                        self.workflow_engine.ensure_daily_briefing(
+                            int(daily.get("hour", 8) or 8))
+                    self.workflow_engine.start()
+            except Exception:
+                logger.exception("Failed to start workflows.")
             try:
                 wd = (self.config.get("watchdog", {}) or {})
                 if wd.get("auto_start", True):
@@ -305,6 +320,40 @@ class KairosEngine:
             self.job_store.clear_finished()
         except Exception:
             pass
+
+    # ---- Workflows / proactivity ----
+    def list_workflows(self, limit: int = 100) -> list:
+        return self.workflow_engine.list(limit)
+
+    def add_workflow(self, name: str, trigger_type: str, trigger=None,
+                     condition=None, actions=None, require_approval=False,
+                     enabled=True):
+        return self.workflow_engine.add(name, trigger_type, trigger, condition,
+                                        actions, require_approval, enabled)
+
+    def update_workflow(self, workflow_id: str, **changes):
+        return self.workflow_engine.update(workflow_id, **changes)
+
+    def delete_workflow(self, workflow_id: str) -> bool:
+        return self.workflow_engine.delete(workflow_id)
+
+    def run_workflow(self, workflow_id: str, payload=None) -> dict:
+        w = self.workflow_store.get(workflow_id)
+        if not w:
+            raise KeyError(f"workflow '{workflow_id}' not found")
+        return self.workflow_engine.run(w, trigger="manual", payload=payload or {})
+
+    def workflow_runs(self, limit: int = 50, status: str = None) -> list:
+        return self.workflow_engine.runs(limit, status)
+
+    def approve_workflow_run(self, run_id: str) -> dict:
+        return self.workflow_engine.approve(run_id)
+
+    def reject_workflow_run(self, run_id: str) -> dict:
+        return self.workflow_engine.reject(run_id)
+
+    def ensure_daily_briefing(self, hour: int = 8) -> dict:
+        return self.workflow_engine.ensure_daily_briefing(hour)
 
     # ---- Watchdog / heartbeat ----
     def _write_pid(self):
@@ -2343,6 +2392,13 @@ class KairosEngine:
         try:
             if self.scheduler_loop:
                 self.scheduler_loop.stop()
+        except Exception:
+            pass
+        try:
+            if self.workflow_engine:
+                self.workflow_engine.stop()
+            if self.workflow_store:
+                self.workflow_store.close()
         except Exception:
             pass
         try:

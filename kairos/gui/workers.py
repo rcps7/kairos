@@ -125,6 +125,34 @@ class UpdateDownloadWorker(QThread):
             self.failed.emit(str(e))
 
 
+class WorkflowWorker(QThread):
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, engine, action, **kwargs):
+        super().__init__()
+        self.engine = engine
+        self.action = action
+        self.kwargs = kwargs
+
+    def run(self):
+        try:
+            if self.action == "run":
+                out = self.engine.run_workflow(self.kwargs["workflow_id"],
+                                               payload=self.kwargs.get("payload") or {})
+            elif self.action == "approve":
+                out = self.engine.approve_workflow_run(self.kwargs["run_id"])
+            elif self.action == "reject":
+                out = self.engine.reject_workflow_run(self.kwargs["run_id"])
+            elif self.action == "briefing":
+                out = self.engine.ensure_daily_briefing(int(self.kwargs.get("hour", 8)))
+            else:
+                out = {"ok": False, "error": f"unknown action {self.action}"}
+            self.finished.emit(out)
+        except Exception as e:
+            self.failed.emit(str(e))
+
+
 class SelfHealWorker(QThread):
     """Run self-heal analysis/apply/reject/rollback off the GUI thread."""
 

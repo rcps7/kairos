@@ -38,6 +38,7 @@ security model, the hardening measures in place, and how to report issues.
 | Observability | JSON logs are secret-redacted and rotated; local health snapshots contain no secrets; durable job records contain labels/status only; Mission Control is read-only except job cancellation. |
 | Budgets | Global/provider/model daily token limits are checked before each LLM call; warnings at the configured threshold and hard stop at the limit. |
 | Context economy | Progressive skill/tool disclosure keeps prompts compact; `describe_skill`/`describe_tool` expose metadata only, never secrets or user data. Planner/executor routing sends work only to explicitly configured providers/models. |
+| Workflows | Durable triggers/actions are user-created; approval gates are enforced before execution; conditions are declarative (no arbitrary code); run history stays local; inbound webhook workflows remain subject to webhook auth and loopback policy. |
 | Collaboration | SSRF host policy (loopback/link-local/metadata blocked); frame caps; strict message schemas; rate limits; cert-expiry check. |
 | Mobile & Remote | LAN-only source policy; AES-256-GCM + HKDF pairing; clock-skew/nonce/replay checks; per-IP rate limits; server-side chat/plan/execute/kill permissions; bounded jobs/events/chunks; media-root confinement; secret-redacted audit. |
 | Watchdog | Kill socket requires a per-run **token**; PID image verified before terminating. |

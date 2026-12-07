@@ -189,6 +189,12 @@ class WebhookManager:
     # Inbound dispatch
     # ------------------------------------------------------------------
     def handle_hook(self, name: str, payload: dict):
+        try:
+            wf = getattr(self.engine, "workflow_engine", None)
+            if wf:
+                wf.handle_event("webhook", name, payload)
+        except Exception:
+            logger.exception("Workflow webhook trigger failed.")
         hooks = self.cfg.get("hooks", {}) or {}
         hook = hooks.get(name)
         if not hook or not hook.get("enabled", True):

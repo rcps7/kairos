@@ -213,6 +213,21 @@ def _check_continuity():
     assert config.DEFAULT_CONFIG["watchdog"]["restart_on_crash"] is True
 
 
+def _check_workflows():
+    import tempfile
+    from pathlib import Path
+    from kairos.workflows import TRIGGERS, WorkflowStore
+    store = WorkflowStore(Path(tempfile.mkdtemp(prefix="kairos_wf_")) / "w.db")
+    try:
+        w = store.add("Eval", "manual", actions=[{"type": "ask", "prompt": "x"}])
+        assert store.get(w["id"])["name"] == "Eval"
+        assert store.list()
+        assert store.delete(w["id"])
+    finally:
+        store.close()
+    assert {"schedule", "webhook", "file", "email", "git"} <= TRIGGERS
+
+
 def _check_golden_tasks():
     from kairos import golden
     result = golden.run()
@@ -307,6 +322,7 @@ CHECKS = [
     ("mission control", _check_mission_control),
     ("progressive disclosure & routing", _check_progressive_disclosure),
     ("golden agent tasks", _check_golden_tasks),
+    ("workflows & proactivity", _check_workflows),
 ]
 
 

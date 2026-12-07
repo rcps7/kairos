@@ -64,6 +64,7 @@ Licensed under the **GNU General Public License v3.0 (GPLv3)**. **Developed by R
 | Webhooks — inbound triggers + outbound notifications (loopback `127.0.0.1:8765`) | HTTP / GUI / Telegram |
 | **Mobile & Remote** — pair the Android companion over the LAN, run jobs, plans and media transfer | `Edit → Mobile & Remote` |
 | **Mission Control** — live jobs, plans, scheduler, approvals, usage, health; durable job history | `Agent → Mission Control` |
+| **Workflows & proactivity** — schedule/webhook/file/email/git triggers, conditions, approvals, run history, daily briefing | `Agent → Workflows & Proactivity` |
 | Draw diagrams (SVG) & write documents to the Artifacts folder | GUI / Telegram |
 | **Browser Agent** — detect/choose a real browser, browse, fill forms, CAPTCHA assist, online design (EasyEDA) | GUI / Telegram |
 | MCP server — resources, prompts & tools over stdio | `python -m kairos.mcp_server` |
@@ -204,7 +205,7 @@ buttons**, and is divided into three panes:
 | **File** | New Session (`Ctrl+N`), Forget This Session…, Exit, Kill Switch (Emergency) |
 | **Edit** | LLM Providers, Storage Settings, Email Settings, Telegram Settings…, Peripheral Control, Retention (Delete Expired), Skills, Agent Character…, Knowledge Graph…, Pending Knowledge…, Git & Version Control…, Webhook…, Mobile & Remote… |
 | **Tools** | Predictive Engine, Browser Agent…, Drawings & Design… |
-| **Agent** | Settings…, Usage & Traces…, Plans & Tasks…, Mission Control… |
+| **Agent** | Settings…, Usage & Traces…, Plans & Tasks…, Mission Control…, Workflows & Proactivity… |
 | **View** | Self-Repair…, Self-Reflect, Show Lessons, Refresh Status |
 | **Window** | Minimize, Maximize |
 | **Help** | About Kairos |
@@ -891,6 +892,51 @@ trade quality against token cost.
 
 ---
 
+## Workflows & Proactivity
+
+Open **Agent → Workflows & Proactivity…** to create durable automations.
+
+### Triggers
+- **schedule** — interval seconds, optional `hour` for a daily run.
+- **webhook** — matches an inbound webhook name; authenticated webhook requests
+  also fire matching workflows.
+- **file** — watches a path/pattern and fires when files change.
+- **email** — polls the configured inbox and fires when the newest message changes.
+- **git** — polls a repository's HEAD and fires after a new commit.
+- **manual** — Run now.
+
+### Conditions
+JSON conditions on the trigger payload:
+```json
+{"contains": "ok", "not_contains": "error", "regex": "build|deploy", "min_length": 10}
+```
+
+### Actions
+- `{"type":"agent","prompt":"...","mode":"chat|plan|execute"}`
+- `{"type":"ask","prompt":"..."}`
+- `{"type":"skill","name":"skill_name","args":{}}`
+- `{"type":"notify","message":"..."}`
+- `{"type":"artifact","name":"report.md","content":"..."}`
+- `{"type":"webhook","event":"workflow.event"}`
+
+Templates support `{payload}`, `{output}`, `{trigger}` and `{workflow}`.
+
+### Approvals and history
+- `require_approval` creates a **pending_approval** run.
+- Approve/reject from the GUI; approved runs execute and are recorded.
+- All runs are stored in `%USERPROFILE%\.kairos\workflows.db` with status, trigger,
+  payload, output/error and timestamps.
+
+### Daily briefing
+Enable **Daily briefing** in the Workflows dialog (or config) to create a
+once-a-day agent briefing with notification. It is off by default.
+
+### Google Calendar
+`google_calendar` is available as a toolkit tool when the Google connector and
+token are configured. It lists upcoming events with times and links.
+
+---
+
 ## Predictive Engine
 
 KAIROS includes a prediction feature that turns seed material (news links, social
@@ -1296,6 +1342,16 @@ Location: `%USERPROFILE%\.kairos\config.json`
     "max_restarts_per_hour": 3,
     "log_path": null
   },
+  "workflows": {
+    "enabled": true,
+    "poll_seconds": 5
+  },
+  "proactivity": {
+    "daily_briefing": {
+      "enabled": false,
+      "hour": 8
+    }
+  },
   "git": {
     "enabled": false,
     "repo_root": null,
@@ -1367,6 +1423,8 @@ Location: `%USERPROFILE%\.kairos\config.json`
 - `agent.playbooks.auto_save` — save successful Execute plans as reusable playbooks (off by default).
 - `agent.routing.*` — optional planner/executor provider and model overrides (`enabled`, `planner`, `executor`).
 - `watchdog.*` — hidden watchdog auto-start and crash-restart policy (`auto_start`, `hidden`, `restart_on_crash`, `max_restarts_per_hour`, `log_path`).
+- `workflows.*` — enable the workflow loop and set its poll interval.
+- `proactivity.daily_briefing.*` — opt-in daily briefing (`enabled`, `hour`); it creates a durable scheduled workflow.
 - `web.allow_private_targets` — SSRF policy for scrape/learn/browser navigation. `false` blocks loopback, RFC1918, link-local and cloud-metadata addresses; enable only for deliberate local development.
 - `git.*` — git integration (disabled by default); `git.token` is stored in the keyring (`git_token`).
 - `webhook.*` — webhook endpoint (disabled by default; loopback **`127.0.0.1:8765`**); `webhook.secret` and `webhook.outbound.secret` live in the keyring (`webhook_secret`, `webhook_outbound_secret`).
@@ -1399,6 +1457,7 @@ kairos/
 │   ├── log_setup.py            # JSON rotating redacted logs
 │   ├── playbooks.py            # reusable goal + step recipes
 │   ├── golden.py               # deterministic golden agent tasks
+│   ├── workflows.py            # trigger/condition/action engine + run history
 │   ├── characters.py           # Agent Character manager
 │   ├── characters_presets.py   # built-in character presets
 │   ├── watchdog.py             # watchdog / kill switch

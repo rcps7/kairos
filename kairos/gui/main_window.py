@@ -224,6 +224,12 @@ class KairosGUI(QMainWindow):
         except Exception as e:
             QMessageBox.warning(self, "Mission Control", str(e))
 
+    def open_workflow_dialog(self):
+        try:
+            WorkflowDialog(self.engine, self).exec()
+        except Exception as e:
+            QMessageBox.warning(self, "Workflows", str(e))
+
     def open_plans_dialog(self):
         PlansDialog(self.engine, self).exec()
 
@@ -419,6 +425,7 @@ class KairosGUI(QMainWindow):
         agent_menu.addAction("Usage & Traces\u2026", self.open_usage_dialog)
         agent_menu.addAction("Plans & Tasks\u2026", self.open_plans_dialog)
         agent_menu.addAction("Mission Control\u2026", self.open_mission_control)
+        agent_menu.addAction("Workflows & Proactivity\u2026", self.open_workflow_dialog)
 
         view_menu = menubar.addMenu("&View")
         view_menu.addAction("Self-Repair\u2026", self.open_self_heal_dialog)

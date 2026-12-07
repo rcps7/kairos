@@ -3503,6 +3503,255 @@ class MissionControlDialog(QDialog):
         self._refresh()
 
 
+class WorkflowDialog(QDialog):
+    """Create, inspect, run and approve durable workflows."""
+
+    def __init__(self, engine, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self._worker = None
+        self.setWindowTitle("Workflows & Proactivity")
+        self.setStyleSheet(_dialog_style())
+        self.resize(900, 720)
+        self._build()
+        self._refresh()
+
+    def _build(self):
+        root = QVBoxLayout(self)
+        top = QHBoxLayout()
+        left = QVBoxLayout()
+        left.addWidget(QLabel("Workflows"))
+        self.workflow_list = QListWidget()
+        self.workflow_list.currentItemChanged.connect(self._load_selected)
+        left.addWidget(self.workflow_list, 1)
+        lrow = QHBoxLayout()
+        for label, fn in (("New", self._new), ("Delete", self._delete)):
+            b = QPushButton(label)
+            b.clicked.connect(fn)
+            lrow.addWidget(b)
+        left.addLayout(lrow)
+        top.addLayout(left, 1)
+
+        right = QVBoxLayout()
+        form = QFormLayout()
+        self.name_edit = QLineEdit()
+        self.enabled_check = QCheckBox("Enabled")
+        self.trigger_type = QComboBox()
+        self.trigger_type.addItems(["schedule", "webhook", "file", "email", "git",
+                                    "manual"])
+        self.require_approval = QCheckBox("Require approval before running")
+        self.trigger_edit = QTextEdit()
+        self.trigger_edit.setFont(QFont("Consolas", 9))
+        self.trigger_edit.setFixedHeight(95)
+        self.condition_edit = QTextEdit()
+        self.condition_edit.setFont(QFont("Consolas", 9))
+        self.condition_edit.setFixedHeight(70)
+        self.actions_edit = QTextEdit()
+        self.actions_edit.setFont(QFont("Consolas", 9))
+        self.actions_edit.setFixedHeight(130)
+        form.addRow("Name:", self.name_edit)
+        form.addRow(self.enabled_check)
+        form.addRow("Trigger:", self.trigger_type)
+        form.addRow(self.require_approval)
+        form.addRow("Trigger JSON:", self.trigger_edit)
+        form.addRow("Condition JSON:", self.condition_edit)
+        form.addRow("Actions JSON:", self.actions_edit)
+        right.addLayout(form)
+        brow = QHBoxLayout()
+        save = QPushButton("Save workflow")
+        save.clicked.connect(self._save)
+        run = QPushButton("Run now")
+        run.clicked.connect(self._run)
+        brief = QPushButton("Enable daily briefing")
+        brief.clicked.connect(self._briefing)
+        brow.addWidget(save)
+        brow.addWidget(run)
+        brow.addWidget(brief)
+        right.addLayout(brow)
+        top.addLayout(right, 2)
+        root.addLayout(top, 2)
+
+        tabs = QTabWidget()
+        self.runs_view = QTextBrowser()
+        self.runs_view.setStyleSheet(f"background-color: {BG_INPUT}; color: {TEXT};")
+        self.pending_view = QTextBrowser()
+        self.pending_view.setStyleSheet(f"background-color: {BG_INPUT}; color: {TEXT};")
+        tabs.addTab(self.runs_view, "Run history")
+        tabs.addTab(self.pending_view, "Pending approvals")
+        root.addWidget(tabs, 1)
+
+        arow = QHBoxLayout()
+        self.refresh_btn = QPushButton("Refresh")
+        self.refresh_btn.clicked.connect(self._refresh)
+        self.approve_btn = QPushButton("Approve selected run")
+        self.approve_btn.clicked.connect(self._approve)
+        self.reject_btn = QPushButton("Reject selected run")
+        self.reject_btn.clicked.connect(self._reject)
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        arow.addWidget(self.refresh_btn)
+        arow.addWidget(self.approve_btn)
+        arow.addWidget(self.reject_btn)
+        arow.addStretch()
+        arow.addWidget(close)
+        root.addLayout(arow)
+
+    def _refresh(self):
+        try:
+            items = self.engine.list_workflows(200)
+        except Exception as e:
+            QMessageBox.warning(self, "Workflows", str(e))
+            items = []
+        current = self._selected_id()
+        self.workflow_list.clear()
+        for w in items:
+            item = QListWidgetItem(f"[{'on' if w.get('enabled') else 'off'}] "
+                                   f"{w.get('name')} ({w.get('trigger_type')})")
+            item.setData(Qt.UserRole, w.get("id"))
+            self.workflow_list.addItem(item)
+            if w.get("id") == current:
+                self.workflow_list.setCurrentItem(item)
+        lines = []
+        try:
+            for r in self.engine.workflow_runs(50):
+                lines.append(f"[{r.get('status')}] {r.get('started','')[:19]} "
+                             f"{r.get('workflow_id')} {r.get('trigger')}\n"
+                             f"  {(r.get('output') or r.get('error') or '')[:600]}")
+        except Exception as e:
+            lines.append(f"(error: {e})")
+        self.runs_view.setPlainText("\n".join(lines) or "(no runs yet)")
+        plines = []
+        for r in self.engine.workflow_runs(100, status="pending_approval"):
+            plines.append(f"{r.get('id')}  workflow={r.get('workflow_id')}  "
+                          f"trigger={r.get('trigger')}\n"
+                          f"  payload={json.dumps(r.get('payload') or {})[:500]}")
+        self.pending_view.setPlainText("\n".join(plines) or "(no pending approvals)")
+
+    def _selected_id(self):
+        item = self.workflow_list.currentItem()
+        return item.data(Qt.UserRole) if item else None
+
+    def _load_selected(self, *_):
+        wid = self._selected_id()
+        if not wid:
+            return
+        w = next((x for x in self.engine.list_workflows(200)
+                  if x.get("id") == wid), None)
+        if not w:
+            return
+        self.name_edit.setText(w.get("name") or "")
+        self.enabled_check.setChecked(bool(w.get("enabled")))
+        self.trigger_type.setCurrentText(w.get("trigger_type") or "manual")
+        self.require_approval.setChecked(bool(w.get("require_approval")))
+        self.trigger_edit.setPlainText(json.dumps(w.get("trigger") or {}, indent=2))
+        self.condition_edit.setPlainText(json.dumps(w.get("condition") or {}, indent=2))
+        self.actions_edit.setPlainText(json.dumps(w.get("actions") or [], indent=2))
+
+    def _form(self):
+        try:
+            trigger = json.loads(self.trigger_edit.toPlainText() or "{}")
+            condition = json.loads(self.condition_edit.toPlainText() or "{}")
+            actions = json.loads(self.actions_edit.toPlainText() or "[]")
+        except Exception as e:
+            QMessageBox.warning(self, "Workflows", f"JSON error: {e}")
+            return None
+        if not self.name_edit.text().strip():
+            QMessageBox.warning(self, "Workflows", "Name is required.")
+            return None
+        return {
+            "name": self.name_edit.text().strip(),
+            "trigger_type": self.trigger_type.currentText(),
+            "trigger": trigger,
+            "condition": condition,
+            "actions": actions,
+            "require_approval": self.require_approval.isChecked(),
+            "enabled": self.enabled_check.isChecked(),
+        }
+
+    def _new(self):
+        self.workflow_list.clearSelection()
+        self.name_edit.clear()
+        self.enabled_check.setChecked(True)
+        self.require_approval.setChecked(False)
+        self.trigger_type.setCurrentText("manual")
+        self.trigger_edit.setPlainText("{}")
+        self.condition_edit.setPlainText("{}")
+        self.actions_edit.setPlainText('[\n  {"type": "ask", "prompt": "{payload}"}\n]')
+
+    def _save(self):
+        data = self._form()
+        if not data:
+            return
+        try:
+            wid = self._selected_id()
+            if wid:
+                self.engine.update_workflow(wid, **data)
+            else:
+                self.engine.add_workflow(**data)
+        except Exception as e:
+            QMessageBox.warning(self, "Workflows", str(e))
+            return
+        self._refresh()
+
+    def _delete(self):
+        wid = self._selected_id()
+        if not wid:
+            return
+        if QMessageBox.question(self, "Workflows", "Delete this workflow?",
+                                QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
+            return
+        try:
+            self.engine.delete_workflow(wid)
+        except Exception as e:
+            QMessageBox.warning(self, "Workflows", str(e))
+        self._refresh()
+
+    def _run(self):
+        wid = self._selected_id()
+        if not wid:
+            QMessageBox.warning(self, "Workflows", "Select a workflow first.")
+            return
+        self._worker = WorkflowWorker(self.engine, "run", workflow_id=wid,
+                                      payload={"manual": True})
+        self._worker.finished.connect(self._on_worker)
+        self._worker.failed.connect(lambda m: QMessageBox.warning(self, "Workflows", m))
+        self._worker.start()
+
+    def _briefing(self):
+        self._worker = WorkflowWorker(self.engine, "briefing", hour=8)
+        self._worker.finished.connect(self._on_worker)
+        self._worker.failed.connect(lambda m: QMessageBox.warning(self, "Workflows", m))
+        self._worker.start()
+
+    def _selected_pending(self):
+        text = self.pending_view.toPlainText().strip()
+        return text.split()[0] if text and not text.startswith("(") else None
+
+    def _approve(self):
+        rid = self._selected_pending()
+        if not rid:
+            QMessageBox.warning(self, "Workflows", "No pending run selected.")
+            return
+        self._worker = WorkflowWorker(self.engine, "approve", run_id=rid)
+        self._worker.finished.connect(self._on_worker)
+        self._worker.failed.connect(lambda m: QMessageBox.warning(self, "Workflows", m))
+        self._worker.start()
+
+    def _reject(self):
+        rid = self._selected_pending()
+        if not rid:
+            return
+        self._worker = WorkflowWorker(self.engine, "reject", run_id=rid)
+        self._worker.finished.connect(self._on_worker)
+        self._worker.failed.connect(lambda m: QMessageBox.warning(self, "Workflows", m))
+        self._worker.start()
+
+    def _on_worker(self, result):
+        if isinstance(result, dict) and result.get("ok") is False:
+            QMessageBox.warning(self, "Workflows", result.get("error", "Workflow failed."))
+        self._refresh()
+
+
 class ArtifactsDialog(QDialog):
     """Drawings & Design: generate SVG from a description, write documents, manage files."""
 

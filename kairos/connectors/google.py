@@ -14,6 +14,7 @@ from kairos import config
 logger = logging.getLogger(__name__)
 
 API = "https://www.googleapis.com/drive/v3"
+CALENDAR_API = "https://www.googleapis.com/calendar/v3"
 
 
 def _conf():
@@ -43,3 +44,28 @@ def search_files(query: str, limit: int = 10) -> str:
     lines = [f"- {f.get('name')} ({f.get('mimeType')}) id={f.get('id')} "
              f"{f.get('webViewLink', '')}" for f in files[:limit]]
     return "\n".join(lines) or "(no results)"
+
+
+def list_events(limit: int = 10, calendar_id: str = "primary",
+                time_min: str = None) -> str:
+    """Read upcoming Google Calendar events (requires the calendar scope)."""
+    if not enabled():
+        raise PermissionError("Google connector is disabled or no token is set.")
+    from datetime import datetime, timezone
+    time_min = time_min or datetime.now(timezone.utc).isoformat()
+    r = httpx.get(
+        f"{CALENDAR_API}/calendars/{calendar_id}/events",
+        headers={"Authorization": f"Bearer {_token()}"},
+        params={"timeMin": time_min, "maxResults": max(1, min(limit, 50)),
+                "singleEvents": "true", "orderBy": "startTime"},
+        timeout=20,
+    )
+    if r.status_code >= 400:
+        raise RuntimeError(f"Google Calendar {r.status_code}: {r.text[:200]}")
+    items = r.json().get("items", [])
+    lines = []
+    for e in items[:limit]:
+        start = (e.get("start") or {}).get("dateTime") or (e.get("start") or {}).get("date")
+        lines.append(f"- {start}: {e.get('summary', '(untitled)')} "
+                     f"{e.get('htmlLink', '')}")
+    return "\n".join(lines) or "(no upcoming events)"

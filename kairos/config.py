@@ -223,6 +223,16 @@ DEFAULT_CONFIG = {
         "enabled": True,
         "poll_seconds": 5
     },
+    "workflows": {
+        "enabled": True,
+        "poll_seconds": 5
+    },
+    "proactivity": {
+        "daily_briefing": {
+            "enabled": False,
+            "hour": 8
+        }
+    },
     "web": {
         "allow_private_targets": False
     },
