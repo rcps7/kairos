@@ -92,10 +92,16 @@ DEFAULT_CONFIG = {
     },
     "agent": {
         "native_tools": False,
+        "native_tools_fallback": True,
         "streaming": True,
         "mode": "chat",
         "progressive_disclosure": True,
         "skill_index_limit": 30,
+        "verify_steps": True,
+        "max_replans": 1,
+        "playbooks": {
+            "auto_save": False
+        },
         "file_root": None,
         "allow_file_write": True,
         "allow_shell": False,
@@ -107,6 +113,10 @@ DEFAULT_CONFIG = {
             "persist": True,
             "max_turns": 20,
             "max_chars": 6000,
+            "summarize": True,
+            "keep_recent_messages": 12,
+            "summary_provider": None,
+            "summary_model": None,
             "store_path": None
         },
         "self_heal": {

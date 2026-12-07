@@ -1,6 +1,6 @@
 # KAIROS Roadmap
 
-Current version: **0.19.1** · License: GNU General Public License v3.0 (GPLv3) ·
+Current version: **0.20.0** · License: GNU General Public License v3.0 (GPLv3) ·
 Developed by RC · Repo: https://github.com/rcps7/kairos
 
 This document tracks shipped functionality and the forward plan. Each release is
@@ -9,7 +9,7 @@ published on GitHub Releases with a **signed** `KAIROS-agent-bundle.zip` (plus
 digest and the Ed25519 signature against the pinned public key.
 
 Verification gates for every release: `python -m compileall kairos`,
-`python -m kairos.evaluation` (25/25) and `python -m pytest -q tests` (180 passing).
+`python -m kairos.evaluation` (26/26) and `python -m pytest -q tests` (187 passing).
 
 ---
 
@@ -62,6 +62,7 @@ Verification gates for every release: `python -m compileall kairos`,
 | 0.18.0 | Idle self-healing | Off-by-default, idle-only repair proposals from grouped errors; strict JSON validation; protected paths; token/proposal caps; GUI-only approval for code; backup, compile/tests, auto-rollback; Self-Repair centre; Telegram status/config only. |
 | 0.19.0 | Mission Control | Durable job records + interrupted recovery; live Mission Control dashboard (jobs/plans/scheduler/approvals/usage/health); per-provider/model daily budgets with warning/block; usage by model; RAG citations; local health snapshot and webhook `/health`; JSON rotating redacted logs. |
 | 0.19.1 | Progressive disclosure & routing | Compact skill index (names + one-line purposes) with on-demand `describe_skill`; compact tool index with `describe_tool` schemas; progressive-disclosure config; planner/executor provider+model routing (`agent.routing`) with GUI controls and per-role LLM calls. |
+| 0.20.0 | Agent quality & learning loop | Native tool-calling fallback + per-provider capability flag; plan step verification with bounded replanning; semantic conversation compaction; offline golden agent tasks; reusable playbooks from successful plans; native-tool coverage tests. |
 | 0.16.5 | Browser Agent | Renamed **Web Designer → Browser Agent** (left panel + toolbar + Tools menu; always reachable; `browser_control` granted to all built-ins). Detects installed/running browsers and can **launch controlled** (Chrome/Edge/Brave/Vivaldi/Opera/Firefox) or **attach** over CDP. Rich actions: browse, fill/type, click by selector/text/coords, form fill, uploads (gated), JS (gated), screenshots, CAPTCHA detection + human-in-the-loop, and a goal-driven design loop with optional vision assist and `ask_user`. New modules `browsers.py`; tools `browser_*`; Telegram `/browser`. |
 
 Plan A is **fully complete**; Plan B's wave backlog is **fully complete**.

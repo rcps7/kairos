@@ -69,6 +69,22 @@ def test_chat_second_turn_includes_first_turn(tmp_path):
         "user", "assistant", "user", "assistant"]
 
 
+def test_conversation_compaction_preserves_summary(tmp_path):
+    store = ConversationStore(tmp_path / "c.db", max_turns=2, max_chars=120)
+    cid = store.create()
+    for i in range(8):
+        store.append(cid, "user", f"user message {i} " + ("x" * 40))
+        store.append(cid, "assistant", f"answer {i} " + ("y" * 40))
+    assert store.needs_summary(cid)
+    summary = store.compact(cid, lambda text: "Summary: earlier decisions kept.",
+                            keep_messages=4)
+    assert "Summary" in summary
+    ctx = store.context_text(cid)
+    assert "SUMMARY OF EARLIER CONVERSATION" in ctx
+    assert "user message 7" in ctx
+    assert "user message 0" not in ctx
+
+
 def test_new_and_forget_conversation_reset_context(tmp_path):
     seen = []
     eng = _fake_engine(tmp_path, seen)

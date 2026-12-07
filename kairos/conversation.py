@@ -42,7 +42,8 @@ class ConversationStore:
             self.conn.execute("PRAGMA journal_mode=WAL")
             self.conn.execute(
                 "CREATE TABLE IF NOT EXISTS conversations ("
-                "id TEXT PRIMARY KEY, title TEXT, created_at TEXT, updated_at TEXT)")
+                "id TEXT PRIMARY KEY, title TEXT, created_at TEXT, updated_at TEXT, "
+                "summary TEXT)")
             self.conn.execute(
                 "CREATE TABLE IF NOT EXISTS messages ("
                 "id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT, "
@@ -53,6 +54,10 @@ class ConversationStore:
             self.conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_conversation "
                 "ON messages(conversation_id, id)")
+            cols = {r[1] for r in self.conn.execute(
+                "PRAGMA table_info(conversations)").fetchall()}
+            if "summary" not in cols:
+                self.conn.execute("ALTER TABLE conversations ADD COLUMN summary TEXT")
             self.conn.commit()
 
     # -- conversations ---------------------------------------------------
@@ -153,6 +158,43 @@ class ConversationStore:
                 (conversation_id, max(1, int(limit)))).fetchall()
         return [{"role": r[0], "content": r[1], "created_at": r[2]} for r in rows]
 
+    def needs_summary(self, conversation_id: str) -> bool:
+        if not conversation_id:
+            return False
+        with self._lock:
+            count, chars = self.conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(LENGTH(content)), 0) FROM messages "
+                "WHERE conversation_id=?", (conversation_id,)).fetchone()
+        return int(count or 0) > self.max_turns * 2 or int(chars or 0) > self.max_chars
+
+    def compact(self, conversation_id: str, summarize_fn, keep_messages: int = 12):
+        """Summarise older turns and keep the recent tail verbatim."""
+        if not conversation_id or not callable(summarize_fn):
+            return ""
+        keep = max(4, int(keep_messages))
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT id, role, content FROM messages WHERE conversation_id=? "
+                "ORDER BY id ASC", (conversation_id,)).fetchall()
+        if len(rows) <= keep:
+            return ""
+        old = rows[:-keep]
+        transcript = "\n".join(
+            f"{'USER' if role == 'user' else 'ASSISTANT'}: {str(content)[:1200]}"
+            for _mid, role, content in old)
+        summary = str(summarize_fn(transcript) or "").strip()
+        if not summary:
+            return ""
+        with self._lock:
+            self.conn.execute(
+                "UPDATE conversations SET summary=? WHERE id=?",
+                (summary[:4000], conversation_id))
+            self.conn.execute(
+                "DELETE FROM messages WHERE id IN (%s)" %
+                ",".join("?" for _ in old), [r[0] for r in old])
+            self.conn.commit()
+        return summary
+
     def context_text(self, conversation_id: str, max_turns: int = None,
                      max_chars: int = None) -> str:
         """Return a compact chronological transcript for prompt injection."""
@@ -161,12 +203,20 @@ class ConversationStore:
         max_turns = max(1, int(max_turns or self.max_turns))
         max_chars = max(500, int(max_chars or self.max_chars))
         with self._lock:
+            summary_row = self.conn.execute(
+                "SELECT summary FROM conversations WHERE id=?",
+                (conversation_id,)).fetchone()
             rows = self.conn.execute(
                 "SELECT role, content FROM messages WHERE conversation_id=? "
                 "ORDER BY id DESC LIMIT ?", (conversation_id, max_turns * 2)
             ).fetchall()
         lines = []
         used = 0
+        summary = str(summary_row[0] or "").strip() if summary_row else ""
+        if summary:
+            line = f"SUMMARY OF EARLIER CONVERSATION: {summary[:2000]}"
+            lines.append(line)
+            used += len(line) + 1
         for role, content in rows:  # newest first
             text = str(content or "").strip()
             if not text:
@@ -177,6 +227,11 @@ class ConversationStore:
                 break
             lines.append(line)
             used += len(line) + 1
+        # The summary line is already oldest-first; reverse only the recent rows.
+        if summary:
+            head = lines[:1]
+            tail = list(reversed(lines[1:]))
+            return "\n".join(head + tail)
         return "\n".join(reversed(lines))
 
     def forget_all(self):

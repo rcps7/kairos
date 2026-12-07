@@ -99,8 +99,9 @@ class ProviderDialog(QDialog):
             model = p.get("model", "")
             key = "key OK" if p.get("api_key") else "NO KEY"
             vision = " | vision" if p.get("vision") else ""
+            native = "" if p.get("native_tools", True) else " | text-tools"
             marker = " * " if pid == active else "   "
-            item = QListWidgetItem(f"{marker} {pid}   |   {model}   |   {key}{vision}")
+            item = QListWidgetItem(f"{marker} {pid}   |   {model}   |   {key}{vision}{native}")
             item.setData(Qt.UserRole, pid)
             self.provider_list.addItem(item)
 
@@ -117,7 +118,8 @@ class ProviderDialog(QDialog):
     def add_provider(self):
         dlg = ProviderEditDialog(self)
         if dlg.exec():
-            self.engine.llm.add_provider(dlg.provider_id, dlg.api_url, dlg.api_key, dlg.model, dlg.vision)
+            self.engine.llm.add_provider(dlg.provider_id, dlg.api_url, dlg.api_key,
+                                         dlg.model, dlg.vision, dlg.native_tools)
             self.refresh()
 
     def set_active(self):
@@ -152,11 +154,14 @@ class ProviderEditDialog(QDialog):
         self.model_edit = QLineEdit()
         self.model_edit.setText("kimi-k3")
         self.vision_check = QCheckBox("Vision-capable (accepts images)")
+        self.native_check = QCheckBox("Supports native tool-calling")
+        self.native_check.setChecked(True)
         layout.addRow("Provider ID:", self.id_edit)
         layout.addRow("API URL:", self.url_edit)
         layout.addRow("API Key:", self.key_edit)
         layout.addRow("Model:", self.model_edit)
         layout.addRow(self.vision_check)
+        layout.addRow(self.native_check)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -168,6 +173,7 @@ class ProviderEditDialog(QDialog):
         self.api_key = self.key_edit.text().strip()
         self.model = self.model_edit.text().strip()
         self.vision = self.vision_check.isChecked()
+        self.native_tools = self.native_check.isChecked()
         if not self.provider_id or not self.api_url:
             QMessageBox.warning(self, "Kairos", "Provider ID and API URL are required.")
             return

@@ -77,6 +77,10 @@ class LLMClient:
         pid = provider_id or self.active_provider
         return bool(self.providers.get(pid, {}).get("vision", False))
 
+    def supports_native_tools(self, provider_id: str = None) -> bool:
+        pid = provider_id or self.active_provider
+        return bool(self.providers.get(pid, {}).get("native_tools", True))
+
     def set_active(self, provider_id: str) -> bool:
         cfg = config.load_config()
         if provider_id not in cfg.get("llm_providers", {}):
@@ -86,7 +90,8 @@ class LLMClient:
         self.active_provider = provider_id
         return True
 
-    def add_provider(self, provider_id: str, api_url: str, api_key: str, model: str, vision: bool = False) -> bool:
+    def add_provider(self, provider_id: str, api_url: str, api_key: str, model: str,
+                     vision: bool = False, native_tools: bool = True) -> bool:
         cfg = config.load_config()
         providers = cfg.setdefault("llm_providers", {})
         providers[provider_id] = {
@@ -94,6 +99,7 @@ class LLMClient:
             "api_key": api_key,
             "model": model,
             "vision": bool(vision),
+            "native_tools": bool(native_tools),
         }
         config.save_config(cfg)
         self.providers = providers

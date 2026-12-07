@@ -867,6 +867,30 @@ KAIROS can use different providers or models for planning and execution:
 
 ---
 
+## Agent Quality & Learning Loop
+
+- **Native tool-calling** is available per provider. The provider editor has a
+  *Supports native tool-calling* flag; if a provider rejects tools, KAIROS
+  automatically falls back to the text tool protocol
+  (`agent.native_tools_fallback`).
+- **Plan verification** checks each executed step with the LLM and can append a
+  bounded corrective step (`agent.verify_steps`, `agent.max_replans`).
+- **Semantic conversation compaction** summarises older turns when the transcript
+  exceeds `agent.context.max_chars`/`max_turns`, keeping recent turns verbatim
+  (`summarize`, `keep_recent_messages`, optional `summary_provider`/`summary_model`).
+- **Playbooks** store successful plans as reusable goal+steps recipes. Auto-save is
+  off by default (`agent.playbooks.auto_save`); use `list_playbooks`,
+  `save_playbook`, `run_playbook` and `delete_playbook` from the engine/tools.
+- **Golden agent tasks** provide deterministic offline regression checks:
+  ```bash
+  python -m kairos.golden
+  ```
+
+Native tool-calling, plan verification and compaction are configurable so you can
+trade quality against token cost.
+
+---
+
 ## Predictive Engine
 
 KAIROS includes a prediction feature that turns seed material (news links, social
@@ -1228,6 +1252,10 @@ Location: `%USERPROFILE%\.kairos\config.json`
       "persist": true,
       "max_turns": 20,
       "max_chars": 6000,
+      "summarize": true,
+      "keep_recent_messages": 12,
+      "summary_provider": null,
+      "summary_model": null,
       "store_path": null
     },
     "self_heal": {
@@ -1251,6 +1279,10 @@ Location: `%USERPROFILE%\.kairos\config.json`
     },
     "progressive_disclosure": true,
     "skill_index_limit": 30,
+    "native_tools_fallback": true,
+    "verify_steps": true,
+    "max_replans": 1,
+    "playbooks": {"auto_save": false},
     "routing": {
       "enabled": false,
       "planner": {"provider": null, "model": null},
@@ -1329,6 +1361,10 @@ Location: `%USERPROFILE%\.kairos\config.json`
 - `agent.self_heal.*` — idle self-repair: `enabled` (off by default), `idle_minutes`, `daily_token_budget`, `max_proposals_per_day`, `allow_code_patches` (off by default), `require_approval`, `run_tests`, `auto_rollback`.
 - `agent.budgets.*` — global/per-provider/per-model daily token limits (`daily_tokens`, `providers`, `models`) and `warn_at`. `0` disables a limit.
 - `agent.progressive_disclosure` / `agent.skill_index_limit` — compact skill/tool index and on-demand schema disclosure.
+- `agent.native_tools_fallback` — fall back to the text tool protocol if a provider rejects native tools.
+- `agent.verify_steps` / `agent.max_replans` — verify each executed step and allow a bounded corrective replan.
+- `agent.context.summarize` / `keep_recent_messages` / `summary_provider` / `summary_model` — semantic compaction of older turns.
+- `agent.playbooks.auto_save` — save successful Execute plans as reusable playbooks (off by default).
 - `agent.routing.*` — optional planner/executor provider and model overrides (`enabled`, `planner`, `executor`).
 - `watchdog.*` — hidden watchdog auto-start and crash-restart policy (`auto_start`, `hidden`, `restart_on_crash`, `max_restarts_per_hour`, `log_path`).
 - `web.allow_private_targets` — SSRF policy for scrape/learn/browser navigation. `false` blocks loopback, RFC1918, link-local and cloud-metadata addresses; enable only for deliberate local development.
@@ -1361,6 +1397,8 @@ kairos/
 │   ├── jobstore.py             # durable job metadata / interrupted recovery
 │   ├── health.py               # local health snapshot
 │   ├── log_setup.py            # JSON rotating redacted logs
+│   ├── playbooks.py            # reusable goal + step recipes
+│   ├── golden.py               # deterministic golden agent tasks
 │   ├── characters.py           # Agent Character manager
 │   ├── characters_presets.py   # built-in character presets
 │   ├── watchdog.py             # watchdog / kill switch

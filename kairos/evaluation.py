@@ -213,6 +213,12 @@ def _check_continuity():
     assert config.DEFAULT_CONFIG["watchdog"]["restart_on_crash"] is True
 
 
+def _check_golden_tasks():
+    from kairos import golden
+    result = golden.run()
+    assert result["failed"] == 0, result
+
+
 def _check_progressive_disclosure():
     from kairos import config, toolkit
     from kairos.skills import SkillManager
@@ -300,6 +306,7 @@ CHECKS = [
     ("idle self-healing", _check_self_heal),
     ("mission control", _check_mission_control),
     ("progressive disclosure & routing", _check_progressive_disclosure),
+    ("golden agent tasks", _check_golden_tasks),
 ]
 
 

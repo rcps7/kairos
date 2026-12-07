@@ -43,6 +43,7 @@ from kairos.telegram_bot import TelegramBot
 from kairos.usage import UsageStore
 from kairos.scheduler import SchedulerLoop, SchedulerStore
 from kairos.planner import PlannerStore
+from kairos.playbooks import PlaybookStore
 from kairos.tracing import SpanStore
 from kairos.watchdog import (HEARTBEAT_FILE, KILLSWITCH_FILE, PID_FILE,
                              TOKEN_FILE, ensure_running as ensure_watchdog)
@@ -57,6 +58,19 @@ def _read_conversation_context(engine, conversation_id=None) -> str:
     if not store or not cid:
         return ""
     try:
+        ctx_cfg = ((getattr(engine, "config", {}) or {}).get("agent", {}) or {}).get(
+            "context", {}) or {}
+        if ctx_cfg.get("summarize", True) and store.needs_summary(cid):
+            def _summarize(text):
+                return engine.ask_llm(
+                    "Summarize the older conversation below for future context. "
+                    "Preserve names, decisions, facts, URLs, open tasks and user "
+                    "preferences; do not invent details. Return concise prose.\n\n" + text,
+                    use_character=False,
+                    provider_id=ctx_cfg.get("summary_provider"),
+                    model=ctx_cfg.get("summary_model"))
+            store.compact(cid, _summarize,
+                          keep_messages=int(ctx_cfg.get("keep_recent_messages", 12) or 12))
         return store.context_text(cid)
     except Exception:
         logger.exception("Could not read conversation context.")
@@ -160,6 +174,7 @@ class KairosEngine:
         self.usage = UsageStore()
         self.scheduler = SchedulerStore()
         self.planner = PlannerStore()
+        self.playbooks = PlaybookStore()
         self.tracing = SpanStore()
         self.scheduler_loop = None
         if not headless and (self.config.get("scheduler", {}) or {}).get("enabled", True):
@@ -603,6 +618,36 @@ class KairosEngine:
 
     def plan_delete(self, plan_id: str):
         return self.planner.delete(plan_id)
+
+    # ---- Playbooks ----
+    def list_playbooks(self, limit: int = 100) -> list:
+        return self.playbooks.list(limit)
+
+    def save_playbook(self, name: str, goal: str, steps: list,
+                      source_plan_id: str = None) -> dict:
+        return self.playbooks.save(goal, steps, name=name,
+                                   source_plan_id=source_plan_id)
+
+    def delete_playbook(self, identifier: str) -> bool:
+        return self.playbooks.delete(identifier)
+
+    def run_playbook(self, identifier: str, progress=None) -> dict:
+        pb = self.playbooks.get(identifier)
+        if not pb:
+            raise KeyError(f"playbook '{identifier}' not found")
+        plan_id = self.plan_create(pb.get("goal", ""), pb.get("steps") or [])
+        return self.run_plan(plan_id, progress=progress)
+
+    def _maybe_save_playbook(self, goal: str, steps: list):
+        cfg = (self.config.get("agent", {}) or {}).get("playbooks", {}) or {}
+        if not cfg.get("auto_save", False):
+            return None
+        titles = [s.get("title", "") if isinstance(s, dict) else str(s) for s in steps]
+        try:
+            return self.save_playbook(goal, goal, titles)
+        except Exception:
+            self.record_error("playbook.save", "could not save playbook")
+            return None
 
     def generate_with_images(self, prompt: str, image_paths, provider_id: str = None,
                              system_prompt: str = None, use_character: bool = True) -> str:
@@ -1161,7 +1206,10 @@ class KairosEngine:
                     return answer
 
             agent_cfg = self.config.get("agent", {}) or {}
-            if agent_cfg.get("native_tools") and hasattr(self.llm, "generate_messages"):
+            native_ok = (agent_cfg.get("native_tools")
+                         and hasattr(self.llm, "generate_messages")
+                         and getattr(self.llm, "supports_native_tools", lambda: True)())
+            if native_ok:
                 answer = self._chat_native(user_content, progress=progress)
             else:
                 answer = self._tool_loop(user_content, progress=progress)
@@ -1336,12 +1384,26 @@ class KairosEngine:
         messages = [{"role": "system", "content": system},
                     {"role": "user", "content": user_content}]
         reply = ""
+        pid = getattr(self.llm, "active_provider", None)
+        model = ((getattr(self.llm, "providers", {}) or {}).get(pid, {}) or {}).get("model")
+        bstat = self.budget_status(pid, model)
+        if bstat.get("blocked"):
+            raise RuntimeError(f"Token budget exceeded ({bstat.get('scope')}).")
         for _ in range(MAX_TOOL_ROUNDS):
             if cancel_event is not None and cancel_event.is_set():
                 return "(cancelled)"
-            with self._llm_gate:
-                msg = self.llm.generate_messages(messages, tools=tools)
-                self._record_usage("chat.tools")
+            try:
+                with self._llm_gate:
+                    msg = self.llm.generate_messages(messages, tools=tools)
+                    self._record_usage("chat.tools")
+            except Exception as exc:
+                agent_cfg = self.config.get("agent", {}) or {}
+                if agent_cfg.get("native_tools_fallback", True):
+                    self.record_error("chat.native_tools", exc)
+                    logger.warning("Native tool call failed; falling back to text protocol: %s", exc)
+                    return self._tool_loop(user_content, progress=progress,
+                                           cancel_event=cancel_event)
+                raise
             calls = msg.get("tool_calls") or []
             reply = msg.get("content") or reply
             if not calls:
@@ -1523,37 +1585,24 @@ class KairosEngine:
                     "text": text}
 
         plan = self.plan_get(plan_id) or {"steps": []}
-        results = []
-        for i, st in enumerate(plan.get("steps", [])):
-            if cancel_event is not None and cancel_event.is_set():
-                self.plan_set_status(plan_id, "cancelled")
-                _write_conversation_message(self, cid, "assistant", "Cancelled.")
-                return {"mode": "execute", "plan_id": plan_id, "steps": steps,
-                        "cancelled": True, "text": "Cancelled."}
-            title = st["title"]
-            if progress:
-                progress(f"Executing step {i + 1}/{len(plan['steps'])}: {title}")
-            self.plan_update_step(st["id"], "doing", "")
-            try:
-                out = self._execute_step(prompt, title, results, context, progress,
-                                         cancel_event=cancel_event)
-                self.plan_update_step(st["id"], "done", out)
-            except Exception as e:
-                out = f"(step failed: {e})"
-                self.plan_update_step(st["id"], "error", out)
-                self.record_error("agent.execute_step", e)
-            results.append(f"{i + 1}. {title}\n{out}")
-        self.plan_set_status(plan_id, "done")
-        final = "\n\n".join(results)
+        result = self._execute_plan_steps(plan_id, prompt, plan.get("steps", []),
+                                          context=context, progress=progress,
+                                          cancel_event=cancel_event)
+        if result.get("cancelled"):
+            _write_conversation_message(self, cid, "assistant", "Cancelled.")
+            return result
+        final = result.get("final", "")
         try:
             self.knowledge.add_memory(f"[Task] {prompt}\n{final[:3000]}")
         except Exception:
             pass
         self.spawn_graph_extract(final, source="agent", kind="task")
         self.notify_webhook("agent.execute", {"goal": prompt[:300], "plan": plan_id})
-        text = f"Executed plan ({plan_id}):\n\n{final}"
+        text = result["text"]
         _write_conversation_message(self, cid, "assistant", text)
-        return {"mode": "execute", "plan_id": plan_id, "steps": steps, "text": text}
+        self._maybe_save_playbook(prompt, result.get("steps", steps))
+        return {"mode": "execute", "plan_id": plan_id,
+                "steps": result.get("steps", steps), "text": text}
 
     def run_plan(self, plan_id: str, progress=None, cancel_event=None) -> dict:
         """Execute an existing durable plan (used by mobile plan handoff)."""
@@ -1561,36 +1610,22 @@ class KairosEngine:
         if not plan:
             raise KeyError(f"no plan '{plan_id}'")
         goal = plan.get("goal", "")
-        results = []
         steps = plan.get("steps", [])
-        for i, st in enumerate(steps):
-            if cancel_event is not None and cancel_event.is_set():
-                self.plan_set_status(plan_id, "cancelled")
-                return {"mode": "execute", "plan_id": plan_id, "steps": steps,
-                        "cancelled": True, "text": "Cancelled."}
-            title = st["title"]
-            if progress:
-                progress(f"Executing step {i + 1}/{len(steps)}: {title}")
-            self.plan_update_step(st["id"], "doing", "")
-            try:
-                out = self._execute_step(goal, title, results, "", progress,
-                                         cancel_event=cancel_event)
-                self.plan_update_step(st["id"], "done", out)
-            except Exception as e:
-                out = f"(step failed: {e})"
-                self.plan_update_step(st["id"], "error", out)
-                self.record_error("agent.execute_step", e)
-            results.append(f"{i + 1}. {title}\n{out}")
-        self.plan_set_status(plan_id, "done")
-        final = "\n\n".join(results)
+        result = self._execute_plan_steps(plan_id, goal, steps, context="",
+                                          progress=progress,
+                                          cancel_event=cancel_event)
+        if result.get("cancelled"):
+            return result
+        final = result.get("final", "")
         try:
             self.knowledge.add_memory(f"[Task] {goal}\n{final[:3000]}")
         except Exception:
             pass
         self.spawn_graph_extract(final, source="agent", kind="task")
         self.notify_webhook("agent.execute", {"goal": goal[:300], "plan": plan_id})
-        return {"mode": "execute", "plan_id": plan_id, "steps": steps,
-                "text": f"Executed plan ({plan_id}):\n\n{final}"}
+        self._maybe_save_playbook(goal, result.get("steps", steps))
+        return {"mode": "execute", "plan_id": plan_id,
+                "steps": result.get("steps", steps), "text": result["text"]}
 
     def role_route(self, role: str) -> dict:
         """Return provider/model overrides for planner/executor routing."""
@@ -1623,6 +1658,86 @@ class KairosEngine:
         if not steps and raw:
             steps = [ln.strip(" -*\t0123456789.") for ln in raw.splitlines() if ln.strip()]
         return steps[:10] or [f"Complete the goal: {goal}"]
+
+    def _verify_step(self, goal: str, step: str, result: str, prior: list) -> dict:
+        cfg = (self.config.get("agent", {}) or {})
+        if not cfg.get("verify_steps", True):
+            return {"ok": True, "issue": "", "correction": ""}
+        prompt = (
+            "You are a plan verification module. Decide whether the current step "
+            "was completed correctly and usefully.\n"
+            "Return ONLY JSON: {\"ok\": true|false, \"issue\": \"short reason\", "
+            "\"correction\": \"one corrective next step, or empty\"}.\n\n"
+            f"GOAL:\n{goal[:1500]}\n\nCURRENT STEP:\n{step[:1000]}\n\n"
+            f"PRIOR RESULTS:\n" + "\n".join(prior)[:3000] +
+            f"\n\nSTEP RESULT:\n{str(result)[:3000]}"
+        )
+        try:
+            route = self.role_route("planner")
+            raw = self.ask_llm(prompt, use_character=False,
+                               provider_id=route["provider"], model=route["model"])
+            data = structured.extract_json(raw)
+            if not isinstance(data, dict):
+                return {"ok": True, "issue": "", "correction": ""}
+            return {"ok": bool(data.get("ok", True)),
+                    "issue": str(data.get("issue") or "")[:500],
+                    "correction": str(data.get("correction") or "")[:500]}
+        except Exception as exc:
+            self.record_error("agent.verify_step", exc)
+            return {"ok": True, "issue": f"verification unavailable: {exc}",
+                    "correction": ""}
+
+    def _execute_plan_steps(self, plan_id: str, goal: str, steps: list,
+                            context: str = "", progress=None, cancel_event=None) -> dict:
+        """Execute steps with verification and bounded replanning."""
+        cfg = (self.config.get("agent", {}) or {})
+        max_replans = max(0, int(cfg.get("max_replans", 1) or 0))
+        replans = 0
+        results = []
+        i = 0
+        while i < len(steps):
+            if cancel_event is not None and cancel_event.is_set():
+                self.plan_set_status(plan_id, "cancelled")
+                return {"mode": "execute", "plan_id": plan_id, "steps": steps,
+                        "cancelled": True, "text": "Cancelled."}
+            st = steps[i]
+            title = st["title"]
+            if progress:
+                progress(f"Executing step {i + 1}/{len(steps)}: {title}")
+            self.plan_update_step(st["id"], "doing", "")
+            try:
+                out = self._execute_step(goal, title, results, context, progress,
+                                         cancel_event=cancel_event)
+            except Exception as exc:
+                out = f"(step failed: {exc})"
+                self.plan_update_step(st["id"], "error", out)
+                self.record_error("agent.execute_step", exc)
+                results.append(f"{i + 1}. {title}\n{out}")
+                i += 1
+                continue
+
+            verdict = self._verify_step(goal, title, out, results)
+            if verdict.get("ok", True):
+                self.plan_update_step(st["id"], "done", out)
+                results.append(f"{i + 1}. {title}\n{out}")
+            else:
+                issue = verdict.get("issue") or "verification failed"
+                self.plan_update_step(st["id"], "error", f"{out}\n\n[verify] {issue}")
+                results.append(f"{i + 1}. {title}\n{out}\n[verify failed: {issue}]")
+                correction = verdict.get("correction") or ""
+                if correction and replans < max_replans:
+                    replans += 1
+                    new_id = self.plan_add_step(plan_id, correction)
+                    steps.append({"id": new_id, "idx": len(steps),
+                                  "title": correction, "status": "todo", "result": ""})
+                    if progress:
+                        progress(f"Replanning: added corrective step ({replans}/{max_replans}).")
+            i += 1
+        self.plan_set_status(plan_id, "done")
+        final = "\n\n".join(results)
+        return {"mode": "execute", "plan_id": plan_id, "steps": steps,
+                "final": final,
+                "text": f"Executed plan ({plan_id}):\n\n{final}"}
 
     def _execute_step(self, goal: str, step: str, prior: list, context: str,
                       progress=None, cancel_event=None) -> str:
