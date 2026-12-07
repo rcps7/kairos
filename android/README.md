@@ -169,6 +169,22 @@ property of the **remote protocol**, not of matching UI version numbers:
   **Sessions → Context budget…** (message count, character count, recent-message count).
 - Telegram keeps a separate session from the phone Chat screen.
 
+## Operations and health
+
+- **More → Operations** shows the live local queue, durable job records, grouped errors,
+  conversation/plan counts, storage, PC pairing, Telegram status and the last health check.
+- Queued jobs can be cancelled; a running job is cancelled cooperatively and may finish its
+  current LLM/tool call.
+- Jobs interrupted by a process restart are marked as interrupted on the next launch.
+- A local WorkManager health check runs every 15 minutes. It never sends data anywhere and only
+  posts a local recovery notification for a recent unreported crash.
+- Crash diagnostics are grouped by a stable fingerprint and written to a rotating, redacted
+  `files/logs/crash.log`. No API keys, pairing links or bearer tokens are written.
+- A native or Compose rendering crash cannot be safely caught and kept alive on Android; the
+  process restarts cleanly and the Operations screen contains the local recovery report.
+- **Stop all local work** stops Telegram, the job service and the process without deleting data.
+  Reopen the app to recover.
+
 ## Security notes
 
 - Secrets (API keys, tokens, passwords) are encrypted with the Android Keystore and never

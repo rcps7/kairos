@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.kairos.agent.jobs.Job
+import org.kairos.agent.jobs.JobObserver
 import org.kairos.agent.jobs.JobQueue
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
@@ -46,6 +47,27 @@ class JobsTest {
         assertTrue(q.waitIdle(5000))
         assertEquals("err", done[0].first); assertTrue(done[0].second.contains("boom"))
         assertEquals("ok" to "ok", done[1])
+    }
+
+    @Test fun observerSeesLifecycleAndQueuedCancellation() = runBlocking {
+        val seen = Collections.synchronizedList(mutableListOf<String>())
+        val q = JobQueue(observer = object : JobObserver {
+            override fun onQueued(job: Job) { seen += "queued:${job.id}" }
+            override fun onStart(job: Job) { seen += "start:${job.id}" }
+            override fun onDone(job: Job, result: Any?) { seen += "done:${job.id}" }
+            override fun onCancelled(job: Job) { seen += "cancelled:${job.id}" }
+        })
+        val first = q.submit(Job(label = "first") { _, _ -> "ok" })
+        val blocked = CompletableDeferred<Unit>()
+        q.submit(Job(label = "blocked") { _, _ -> blocked.await() })
+        val cancelled = q.submit(Job(label = "cancel-me") { _, _ -> "no" })
+        assertTrue(q.cancel(cancelled))
+        blocked.complete(Unit)
+        assertTrue(q.waitIdle(5000))
+        assertTrue(seen.contains("queued:$first"))
+        assertTrue(seen.contains("start:$first"))
+        assertTrue(seen.contains("done:$first"))
+        assertTrue(seen.contains("cancelled:$cancelled"))
     }
 
     @Test fun pendingAndBusyCounts() = runBlocking {

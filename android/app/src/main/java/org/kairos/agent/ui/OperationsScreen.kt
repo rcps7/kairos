@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// KAIROS for Android — Developed by RC. Mission Control: queue, jobs, errors and local health.
+package org.kairos.agent.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.kairos.agent.KairosApp
+import org.kairos.agent.data.ErrorRecordEntity
+import org.kairos.agent.data.JobRecordEntity
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun OperationsScreen(app: KairosApp) {
+    val scope = rememberCoroutineScope()
+    var jobs by remember { mutableStateOf(emptyList<JobRecordEntity>()) }
+    var errors by remember { mutableStateOf(emptyList<ErrorRecordEntity>()) }
+    var storageBytes by remember { mutableStateOf(0L) }
+    var sessionCount by remember { mutableStateOf(0) }
+    var planCount by remember { mutableStateOf(0) }
+    var refreshing by remember { mutableStateOf(false) }
+    var confirmKill by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+
+    fun refresh() {
+        if (refreshing) return
+        refreshing = true
+        scope.launch {
+            runCatching {
+                val data = withContext(Dispatchers.IO) {
+                    Triple(
+                        app.operations.recentJobs(50),
+                        app.operations.recentErrors(30),
+                        directorySize(app.filesDir),
+                    )
+                }
+                jobs = data.first
+                errors = data.second
+                storageBytes = data.third
+                sessionCount = withContext(Dispatchers.IO) { app.sessions.chatSessions().size }
+                planCount = withContext(Dispatchers.IO) { app.store.list(100).size }
+            }.onFailure { status = "Health refresh failed: ${it.message}" }
+            refreshing = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refresh()
+        while (true) {
+            delay(3000)
+            // Lightweight queue/job refresh while the screen is open.
+            jobs = withContext(Dispatchers.IO) { app.operations.recentJobs(50) }
+        }
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("operations"),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("Operations", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                TextButton(enabled = !refreshing, onClick = { refresh() },
+                    modifier = Modifier.testTag("ops_refresh")) { Text("Refresh") }
+            }
+            Text("Local queue, durable jobs, errors and health. Nothing here is sent to a server.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        item {
+            SectionCard(title = "Health", subtitle = if (refreshing) "Refreshing…" else "Local device state") {
+                HealthRow("Queue", "${app.jobs.pending()} pending · ${if (app.jobs.isBusy()) "busy" else "idle"}")
+                HealthRow("Conversations", "$sessionCount sessions")
+                HealthRow("Plans", "$planCount stored")
+                HealthRow("Storage", formatBytes(storageBytes))
+                HealthRow("PC pairing", if (app.remote() != null) "paired" else "not paired")
+                HealthRow("Telegram", org.kairos.agent.telegram.TelegramService.status)
+                HealthRow("Last health check", formatTime(app.settings.lastHealthCheck))
+                HealthRow("Recorded errors", "${errors.size} shown")
+            }
+        }
+        item {
+            SectionCard(title = "Jobs (${jobs.size})") {
+                if (jobs.isEmpty()) {
+                    Text("No jobs recorded yet.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (status.isNotEmpty()) StatusLine(status, Modifier.testTag("ops_status"),
+                    isError = status.startsWith("Health refresh failed"))
+            }
+        }
+        items(jobs, key = { it.id }) { job ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(job.label, style = MaterialTheme.typography.titleSmall)
+                            Text(job.id, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Pill(job.status)
+                    }
+                    if (job.progress.isNotBlank()) {
+                        Text(job.progress.take(180), style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (job.error.isNotBlank()) {
+                        Text(job.error.take(200), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error, maxLines = 3)
+                    }
+                    if (job.status == "queued" || job.status == "running") {
+                        TextButton(onClick = { app.jobs.cancel(job.id); refresh() },
+                            modifier = Modifier.testTag("ops_cancel_${job.id}")) { Text("Cancel") }
+                    }
+                }
+            }
+        }
+        item {
+            SectionCard(title = "Errors (${errors.size})") {
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text("Grouped by fingerprint; no prompts or secrets are stored.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f))
+                    TextButton(onClick = { app.operations.clearErrors(); refresh() },
+                        modifier = Modifier.testTag("ops_clear_errors")) { Text("Clear") }
+                }
+            }
+        }
+        items(errors, key = { it.fingerprint }) { error ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(error.category, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        Pill("×${error.count}")
+                    }
+                    Text(error.message, style = MaterialTheme.typography.bodySmall, maxLines = 3)
+                    Text("${error.fingerprint} · ${formatTime(error.lastTs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        item {
+            OutlinedButton(onClick = { confirmKill = true }, modifier = Modifier.testTag("ops_kill")) {
+                Text("Stop all local work…")
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+
+    if (confirmKill) {
+        AlertDialog(
+            onDismissRequest = { confirmKill = false },
+            title = { Text("Stop all local work?") },
+            text = { Text("This stops Telegram, the job service and the KAIROS process. It does not delete conversations, memory or secrets; reopen the app to recover.") },
+            confirmButton = {
+                TextButton(onClick = { confirmKill = false; app.emergencyKill() }) { Text("Stop") }
+            },
+            dismissButton = { TextButton(onClick = { confirmKill = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun HealthRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+    }
+}
+
+private fun directorySize(file: File): Long =
+    if (!file.exists()) 0L else file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+    else -> String.format(Locale.US, "%.1f MB", bytes / 1024.0 / 1024.0)
+}
+
+private fun formatTime(ts: Long): String =
+    if (ts <= 0) "never" else SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(ts))

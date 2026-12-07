@@ -35,6 +35,14 @@ class Settings(context: Context) {
         get() = p.getString("active_session_id", "")!!
         set(v) = p.edit().putString("active_session_id", v.trim()).apply()
 
+    /** Local health check bookkeeping (no network). */
+    var lastHealthCheck: Long
+        get() = p.getLong("last_health_check", 0L)
+        set(v) = p.edit().putLong("last_health_check", v).apply()
+    var lastHealthNotified: Long
+        get() = p.getLong("last_health_notified", 0L)
+        set(v) = p.edit().putLong("last_health_notified", v).apply()
+
     /** Context compaction thresholds. Recent turns stay verbatim; older turns are summarized. */
     var contextMaxMessages: Int
         get() = p.getInt("context_max_messages", 80)

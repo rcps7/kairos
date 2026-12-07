@@ -15,6 +15,15 @@
   message/character budget is exceeded; recent turns remain verbatim. Full messages stay in Room.
   The limits are configurable from **Sessions → Context budget…**.
 - Telegram uses its own session and never shares the phone Chat transcript.
+- Added Mission Control (**Operations**): live queue, durable job records, grouped errors, local
+  health, PC/Telegram/pairing status, storage and a local stop-all-work action.
+- Added crash containment: uncaught-thread and coroutine handlers write a rotating, redacted local
+  crash log and grouped error memory; the next launch shows recovery state.
+- A local crash notice appears in Operations after restart. Compose rendering failures that cannot
+  be safely caught are handled by the process crash handler; the UI restarts cleanly.
+- Durable job records mark queued/running jobs as interrupted after a process restart.
+- Added a 15-minute WorkManager local health check; it only posts a local notification when a
+  recent crash has not already been reported.
 
 ## 0.16.7-android.3 (versionCode 5)
 

@@ -3,11 +3,16 @@
 package org.kairos.agent
 
 import android.app.Application
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import org.kairos.agent.agent.AgentMemory
 import org.kairos.agent.agent.CharacterRegistry
 import org.kairos.agent.agent.ChatBackend
 import org.kairos.agent.agent.Engine
+import org.kairos.agent.data.CrashReporter
 import org.kairos.agent.data.MemoryStore
+import org.kairos.agent.data.OperationsStore
 import org.kairos.agent.data.SecureStore
 import org.kairos.agent.data.SessionStore
 import org.kairos.agent.data.Settings
@@ -17,6 +22,7 @@ import org.kairos.agent.agent.Library
 import org.kairos.agent.agent.WebTools
 import org.kairos.agent.agent.Agent
 import org.kairos.agent.agent.PlanTools
+import org.kairos.agent.jobs.JobObserver
 import org.kairos.agent.jobs.JobQueue
 import org.kairos.agent.agent.EmailTools
 import org.kairos.agent.email.EmailClient
@@ -43,6 +49,8 @@ class KairosApp : Application() {
     lateinit var secrets: SecureStore
     lateinit var store: MemoryStore
     lateinit var sessions: SessionStore
+    lateinit var operations: OperationsStore
+    lateinit var crashReporter: CrashReporter
     lateinit var chatMemory: SessionAgentMemory
     lateinit var characters: CharacterRegistry
     val llm = LlmClient()
@@ -50,7 +58,7 @@ class KairosApp : Application() {
     lateinit var webTools: WebTools
     val searcher = WebSearcher()
     val scraper = WebScraper()
-    val jobs = JobQueue()
+    lateinit var jobs: JobQueue
     lateinit var agent: Agent
     lateinit var email: EmailClient
     lateinit var botHost: BotHost
@@ -71,7 +79,12 @@ class KairosApp : Application() {
     val browserPage by lazy { org.kairos.agent.browser.WebViewPage(this) }
     val browserAgent by lazy { org.kairos.agent.browser.BrowserAgent({ browserPage }, java.io.File(filesDir, "browser")) }
     val serialPorts: org.kairos.agent.serial.SerialPorts by lazy { org.kairos.agent.serial.UsbSerialPorts(this) }
-    val mediaScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    val mediaScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO +
+            kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+                runCatching { crashReporter.record("coroutine", error) }
+            },
+    )
 
     fun gitConfig() = GitConfig(settings.gitEnabled, settings.gitAllowPush, settings.gitAllowPull,
         settings.gitAuthorName, settings.gitAuthorEmail, secrets.get(SecureStore.GIT_TOKEN), settings.gitActiveRepo)
@@ -169,6 +182,10 @@ class KairosApp : Application() {
         secrets = SecureStore(this)
         store = MemoryStore(this)
         sessions = SessionStore(this, store, settings)
+        operations = OperationsStore(this)
+        crashReporter = CrashReporter(this, operations).also { it.install() }
+        jobs = JobQueue(observer = AppJobObserver(operations))
+        mediaScope.launch { runCatching { operations.markInterrupted() } }
         chatMemory = SessionAgentMemory()
         characters = CharacterRegistry(
             CharacterRegistry.parsePack(assets.open("characters.json").bufferedReader().readText())
@@ -216,11 +233,28 @@ class KairosApp : Application() {
         mediaScope.launch {
             runCatching { org.kairos.agent.update.UpdateEngines.create(this@KairosApp).cleanup() }
         }
+        runCatching {
+            WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+                "kairos-health",
+                ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<KairosHealthWorker>(15, java.util.concurrent.TimeUnit.MINUTES).build(),
+            )
+        }
     }
 }
 
 
 /** Connects the Telegram bot to the app's engine, stores and settings. */
+/** Persists every queued job and its final state for Mission Control. */
+class AppJobObserver(private val operations: OperationsStore) : JobObserver {
+    override fun onQueued(job: org.kairos.agent.jobs.Job) = operations.queued(job.id, job.label)
+    override fun onStart(job: org.kairos.agent.jobs.Job) = operations.started(job.id)
+    override fun onProgress(job: org.kairos.agent.jobs.Job, text: String) = operations.progress(job.id, text)
+    override fun onDone(job: org.kairos.agent.jobs.Job, result: Any?) = operations.done(job.id)
+    override fun onError(job: org.kairos.agent.jobs.Job, error: Throwable) = operations.failed(job.id, error)
+    override fun onCancelled(job: org.kairos.agent.jobs.Job) = operations.cancelled(job.id)
+}
+
 class AppBotHost(private val app: KairosApp) : BotHost {
     @Volatile private var telegramSessionId: String? = null
 
