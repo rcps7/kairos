@@ -50,7 +50,7 @@ fun OperationsScreen(app: KairosApp) {
     var errors by remember { mutableStateOf(emptyList<ErrorRecordEntity>()) }
     var storageBytes by remember { mutableStateOf(0L) }
     var sessionCount by remember { mutableStateOf(0) }
-    var planCount by remember { mutableStateOf(0) }
+    var plans by remember { mutableStateOf(emptyList<org.kairos.agent.agent.Plan>()) }
     var refreshing by remember { mutableStateOf(false) }
     var confirmKill by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -71,7 +71,7 @@ fun OperationsScreen(app: KairosApp) {
                 errors = data.second
                 storageBytes = data.third
                 sessionCount = withContext(Dispatchers.IO) { app.sessions.chatSessions().size }
-                planCount = withContext(Dispatchers.IO) { app.store.list(100).size }
+                plans = withContext(Dispatchers.IO) { app.store.list(20) }
             }.onFailure { status = "Health refresh failed: ${it.message}" }
             refreshing = false
         }
@@ -105,12 +105,41 @@ fun OperationsScreen(app: KairosApp) {
             SectionCard(title = "Health", subtitle = if (refreshing) "Refreshing…" else "Local device state") {
                 HealthRow("Queue", "${app.jobs.pending()} pending · ${if (app.jobs.isBusy()) "busy" else "idle"}")
                 HealthRow("Conversations", "$sessionCount sessions")
-                HealthRow("Plans", "$planCount stored")
+                HealthRow("Plans", "${plans.size} shown")
                 HealthRow("Storage", formatBytes(storageBytes))
                 HealthRow("PC pairing", if (app.remote() != null) "paired" else "not paired")
                 HealthRow("Telegram", org.kairos.agent.telegram.TelegramService.status)
                 HealthRow("Last health check", formatTime(app.settings.lastHealthCheck))
                 HealthRow("Recorded errors", "${errors.size} shown")
+            }
+        }
+        item {
+            SectionCard(title = "Plans (${plans.size})") {
+                if (plans.isEmpty()) {
+                    Text("No durable plans yet.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        items(plans, key = { it.id }) { plan ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(plan.goal, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Pill(plan.status)
+                    }
+                    val done = plan.steps.count { it.status == "done" }
+                    Text("$done/${plan.steps.size} steps · ${plan.id}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (plan.steps.isNotEmpty()) {
+                        LinearProgressIndicator(
+                            progress = { if (plan.steps.isEmpty()) 0f else done.toFloat() / plan.steps.size },
+                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                        )
+                    }
+                }
             }
         }
         item {

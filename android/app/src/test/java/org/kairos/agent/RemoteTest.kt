@@ -99,11 +99,12 @@ class RemoteTest {
                         put("status", "done"); put("progress", "step"); put("created", 1)
                     } } }
                     "cancel" -> buildJsonObject { put("ok", true); put("result", "cancellation_requested") }
-                    "plans" -> buildJsonObject { put("ok", true); putJsonArray("result") { addJsonObject {
-                        put("id", "plan-1"); put("goal", "ship"); put("status", "done"); put("created", 1)
-                        putJsonArray("steps") { addJsonObject { put("id", "s1"); put("idx", 0)
-                            put("title", "do it"); put("status", "done"); put("result", "ok") } }
-                    } } }
+                    // Matches the real desktop: planner rows are [id, goal, status, created_at]
+                    // and carry no steps; `plan` returns the object with steps.
+                    "plans" -> buildJsonObject { put("ok", true); putJsonArray("result") {
+                        addJsonArray { add("plan-1"); add("ship"); add("done")
+                            add("2026-01-02T03:04:05+00:00") }
+                    } }
                     "plan" -> buildJsonObject { put("ok", true); putJsonObject("result") {
                         put("id", "plan-1"); put("goal", "ship"); put("status", "done"); put("created", 1)
                         putJsonArray("steps") { addJsonObject { put("id", "s1"); put("idx", 0)
@@ -164,8 +165,12 @@ class RemoteTest {
             assertEquals(listOf("step 1", "finished"), events.map { it.text })
 
             val plans = c.plans()
+            assertEquals("plan-1", plans.single().id)
             assertEquals("ship", plans.single().goal)
-            assertEquals("done", plans.single().steps.single().status)
+            assertEquals("done", plans.single().status)
+            assertTrue("created_at should parse", plans.single().createdAt > 0)
+            assertTrue("list rows carry no steps", plans.single().steps.isEmpty())
+            assertEquals("do it", c.plan("plan-1").steps.single().title)
             assertEquals("plan-2", c.planSubmit("ship", listOf("a", "b", "c")))
             assertEquals("plan-1", c.plan("plan-1").id)
 
@@ -214,6 +219,16 @@ class RemoteTest {
             assertEquals("done", planJob.status)
             assertTrue(!planJob.planId.isNullOrBlank())
             assertEquals(3, planJob.steps.size)
+
+            // The real desktop lists planner rows (no steps); the serve-test echo engine lists
+            // plan objects. Both must normalize, and `plan(id)` must carry the steps.
+            val listed = c.plans(50).first { it.id == planJob.planId }
+            assertEquals("ship it", listed.goal)
+            if (listed.steps.isEmpty()) {
+                assertEquals(3, c.plan(listed.id).steps.size)
+            } else {
+                assertEquals(3, listed.steps.size)
+            }
         } finally { proc.destroy(); proc.waitFor(5, TimeUnit.SECONDS) }
     }
 

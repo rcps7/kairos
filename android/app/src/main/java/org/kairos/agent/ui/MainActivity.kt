@@ -1023,7 +1023,55 @@ fun LibraryScreen(app: KairosApp) {
 @Composable
 fun PlansScreen(app: KairosApp) {
     var plans by remember { mutableStateOf(app.store.list(100)) }
+    val scope = rememberCoroutineScope()
+    var handoffStatus by remember { mutableStateOf("") }
+    var handoffBusyId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1500); plans = app.store.list(100) } }
+
+    fun runOnPc(plan: org.kairos.agent.agent.Plan) {
+        if (handoffBusyId != null) return
+        val steps = plan.steps.map { it.title.trim() }.filter { it.isNotEmpty() }
+        if (steps.isEmpty()) {
+            handoffStatus = "Add at least one step before running this plan on the PC."
+            return
+        }
+        if (steps.size > 20) {
+            handoffStatus = "The PC accepts at most 20 steps; trim this plan first."
+            return
+        }
+        val client = app.remote() ?: run {
+            handoffStatus = "Pair a PC first."
+            return
+        }
+        handoffBusyId = plan.id
+        handoffStatus = "Submitting plan to the paired PC…"
+        scope.launch {
+            try {
+                val jobId = withContext(Dispatchers.IO) {
+                    client.planSubmit(plan.goal, steps, "execute")
+                }
+                var job = withContext(Dispatchers.IO) { client.job(jobId) }
+                val deadline = System.currentTimeMillis() + 15 * 60_000
+                while (job.status !in org.kairos.agent.remote.RemoteClient.TERMINAL_JOB_STATES) {
+                    if (System.currentTimeMillis() > deadline) {
+                        handoffStatus = "Still running on the PC (plan job ${job.id}); it keeps going there."
+                        return@launch
+                    }
+                    handoffStatus = "PC plan ${job.status}: ${job.progress.ifBlank { job.id }}"
+                    kotlinx.coroutines.delay(1500)
+                    job = withContext(Dispatchers.IO) { client.job(jobId) }
+                }
+                handoffStatus = "PC plan ${job.status}: " +
+                    (job.error ?: job.result ?: job.progress ?: job.outputTail).orEmpty().take(500)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handoffStatus = "PC plan failed: ${e.message}"
+            } finally {
+                handoffBusyId = null
+            }
+        }
+    }
     LazyColumn(
         Modifier.fillMaxSize().testTag("plans"),
         contentPadding = PaddingValues(12.dp),
@@ -1034,6 +1082,8 @@ fun PlansScreen(app: KairosApp) {
             Text("Durable goals survive restarts; every step is tracked as it runs.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (handoffStatus.isNotEmpty()) StatusLine(handoffStatus, Modifier.testTag("plan_handoff_status"),
+                isError = handoffStatus.contains("failed", true) || handoffStatus.contains("Pair", true))
         }
         if (plans.isEmpty()) {
             item {
@@ -1086,6 +1136,15 @@ fun PlansScreen(app: KairosApp) {
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        if (app.remote() != null) {
+                            TextButton(
+                                enabled = handoffBusyId == null,
+                                onClick = { runOnPc(p) },
+                                modifier = Modifier.testTag("plan_to_pc_${p.id}"),
+                            ) {
+                                Text(if (handoffBusyId == p.id) "Running…" else "Run on PC")
+                            }
+                        }
                         TextButton(onClick = { app.store.delete(p.id); plans = app.store.list(100) }) {
                             Text("Delete")
                         }
@@ -1554,6 +1613,8 @@ fun MediaScreen(app: KairosApp) {
     val scope = rememberCoroutineScope()
     var url by remember { mutableStateOf("") }
     var progress by remember { mutableFloatStateOf(-1f) }
+    var pcProgress by remember { mutableFloatStateOf(-1f) }
+    var pcBusy by remember { mutableStateOf(false) }
     var line by remember { mutableStateOf("") }
     var procId by remember { mutableStateOf<String?>(null) }
     var library by remember { mutableStateOf(app.media.index.prune().sortedByDescending { it.createdAt }) }
@@ -1615,6 +1676,26 @@ fun MediaScreen(app: KairosApp) {
                 } else "Saved: ${m.title}"
             } catch (e: Exception) { "Download error: ${e.message}" }
             scope.launch { line = msg; progress = -1f; procId = null; library = app.media.index.list().sortedByDescending { it.createdAt } }
+        }
+    }
+    fun startPc(fmt: String) {
+        if (!app.characters.can("download_media")) {
+            line = "'${app.characters.active().name}' is not permitted to download media."
+            return
+        }
+        if (app.remote() == null) { line = "Pair a PC first."; return }
+        if (url.isBlank()) { line = "Enter a video page URL first."; return }
+        pcBusy = true; pcProgress = 0f; line = "Requesting the download from the paired PC…"
+        app.mediaScope.launch {
+            val msg = try {
+                val m = app.downloadFromPc(url, fmt) { p -> scope.launch { pcProgress = p } }
+                library = app.media.index.list().sortedByDescending { it.createdAt }
+                if (m.exportedFolder.isNullOrBlank()) "Downloaded from PC: ${m.title}"
+                else "Downloaded from PC and saved to ${m.exportedFolder}: ${m.title}"
+            } catch (e: Exception) {
+                "PC download error: ${e.message}"
+            }
+            scope.launch { line = msg; pcProgress = -1f; pcBusy = false; library = app.media.index.list().sortedByDescending { it.createdAt } }
         }
     }
     fun open(item: org.kairos.agent.media.MediaItem, share: Boolean) = runCatching {
@@ -1705,6 +1786,33 @@ fun MediaScreen(app: KairosApp) {
                     if (progress >= 0f) {
                         LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                    }
+                    if (app.remote() != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Download on the paired PC",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary)
+                        Text("The PC downloads with its own yt-dlp; the verified file is copied to this phone and the chosen folder.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                enabled = url.isNotBlank() && !pcBusy && procId == null &&
+                                    app.characters.can("download_media"),
+                                onClick = { startPc("mp3") },
+                                modifier = Modifier.weight(1f).testTag("pc_media_mp3"),
+                            ) { Text("PC MP3") }
+                            OutlinedButton(
+                                enabled = url.isNotBlank() && !pcBusy && procId == null &&
+                                    app.characters.can("download_media"),
+                                onClick = { startPc("mp4") },
+                                modifier = Modifier.weight(1f).testTag("pc_media_mp4"),
+                            ) { Text("PC MP4") }
+                        }
+                        if (pcProgress >= 0f) {
+                            LinearProgressIndicator(progress = { pcProgress.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp).testTag("pc_media_progress"))
+                        }
                     }
                     if (line.isNotEmpty()) {
                         Text(line, Modifier.testTag("media_status"), maxLines = 3,
@@ -1833,12 +1941,28 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
             onIncomingConsumed()
         }
     }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val pairing = remember(link) { runCatching { org.kairos.agent.remote.PairingLink.parse(link) }.getOrNull() }
+    // Use an installed ZXing-compatible scanner; no camera library is bundled in the APK.
+    val qrIntent = remember {
+        android.content.Intent("com.google.zxing.client.android.SCAN")
+            .putExtra("SCAN_MODE", "QR_CODE")
+    }
+    val hasQrScanner = remember {
+        ctx.packageManager.queryIntentActivities(qrIntent, 0).isNotEmpty()
+    }
+    val qrLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val text = result.data?.getStringExtra("SCAN_RESULT")
+        if (result.resultCode == android.app.Activity.RESULT_OK && !text.isNullOrBlank()) link = text
+    }
     var status by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("chat") }
     var output by remember { mutableStateOf("") }
     var jobs by remember { mutableStateOf<List<org.kairos.agent.remote.RemoteJob>>(emptyList()) }
+    var plans by remember { mutableStateOf<List<org.kairos.agent.remote.RemotePlan>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var activeJobId by remember { mutableStateOf<String?>(null) }
     var confirmKill by remember { mutableStateOf(false) }
@@ -1883,6 +2007,15 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
                     }, modifier = Modifier.testTag("pc_save"),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                         Text("Save pairing")
+                    }
+                    if (hasQrScanner) {
+                        OutlinedButton(enabled = !busy, onClick = {
+                            runCatching { qrLauncher.launch(qrIntent) }
+                                .onFailure { status = "QR scanner could not be opened; paste the link instead." }
+                        }, modifier = Modifier.testTag("pc_scan"),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                            Text("Scan QR")
+                        }
                     }
                     OutlinedButton(onClick = {
                         app.secrets.put(SecureStore.REMOTE_PAIRING, null); link = ""
@@ -1957,6 +2090,17 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
                             val js = c.jobs(); scope.launch { jobs = js; status = "${js.size} jobs" }
                         }
                     }) { Text("Jobs") }
+                    OutlinedButton(enabled = !busy, onClick = {
+                        io("Loading plans…") { c ->
+                            val ps = c.plans()
+                            // `plans` lists goal/status only, so pull each plan for its steps.
+                            val full = ps.map { p ->
+                                if (p.id.isBlank()) p
+                                else runCatching { c.plan(p.id) }.getOrDefault(p)
+                            }
+                            scope.launch { plans = full; status = "${full.size} plans" }
+                        }
+                    }, modifier = Modifier.testTag("pc_plans")) { Text("Plans") }
                     OutlinedButton(enabled = busy && activeJobId != null, onClick = {
                         val id = activeJobId ?: return@OutlinedButton
                         val c = client() ?: return@OutlinedButton
@@ -1980,6 +2124,58 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
                         androidx.compose.foundation.text.selection.SelectionContainer {
                             Text(output, Modifier.padding(10.dp).testTag("pc_output"),
                                 style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            SectionLabel("Plans (${plans.size})")
+            if (plans.isEmpty()) {
+                Text("No PC plans loaded. Tap Plans to refresh.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        items(plans, key = { it.id }) { plan ->
+            Card(Modifier.fillMaxWidth().testTag("pc_plan_${plan.id}")) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(plan.goal, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Pill(plan.status)
+                    }
+                    val done = plan.steps.count { it.status == "done" }
+                    Text("$done/${plan.steps.size} steps · ${plan.id}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = {
+                            val c = client()
+                            if (c == null) { status = "Pair a PC first."; return@TextButton }
+                            scope.launch {
+                                val imported = withContext(Dispatchers.IO) {
+                                    // Import the full plan; the list op omits steps.
+                                    val full = if (plan.steps.isNotEmpty()) plan
+                                        else runCatching { c.plan(plan.id) }.getOrDefault(plan)
+                                    val localId = app.store.create(full.goal, full.steps.map { it.title })
+                                    val local = app.store.get(localId)
+                                    full.steps.forEachIndexed { i, remote ->
+                                        local?.steps?.getOrNull(i)?.let {
+                                            app.store.updateStep(
+                                                it.id,
+                                                remote.status.ifBlank { "todo" },
+                                                remote.result,
+                                            )
+                                        }
+                                    }
+                                    app.store.setStatus(localId, full.status.ifBlank { "open" })
+                                    localId
+                                }
+                                status = "Imported PC plan $imported"
+                            }
+                        }, modifier = Modifier.testTag("pc_plan_import_${plan.id}")) {
+                            Text("Import")
                         }
                     }
                 }

@@ -32,7 +32,9 @@ import org.kairos.agent.llm.Providers
 import org.kairos.agent.telegram.BotHost
 import org.kairos.agent.telegram.TelegramService
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import org.kairos.agent.agent.SkillTools
 import org.kairos.agent.agent.GitTools
@@ -43,6 +45,7 @@ import org.kairos.agent.skills.SkillManager
 import org.kairos.agent.skills.SkillSandbox
 import org.kairos.agent.web.WebScraper
 import org.kairos.agent.web.WebSearcher
+import java.io.File
 
 class KairosApp : Application() {
     lateinit var settings: Settings
@@ -99,6 +102,85 @@ class KairosApp : Application() {
 
     fun emailConfig() = EmailConfig(settings.emailAddress, secrets.get(SecureStore.EMAIL_PASSWORD).orEmpty(),
         settings.imapHost, settings.imapPort, settings.smtpHost, settings.smtpPort)
+
+    /**
+     * Download a PC-hosted media file through the paired v2 API, verify its SHA-256, index it
+     * locally, and optionally export it to the user's SAF folder. Used by the fdroid build as the
+     * alternative to on-device yt-dlp.
+     */
+    suspend fun downloadFromPc(
+        url: String,
+        format: String,
+        onProgress: (Float) -> Unit = {},
+    ): org.kairos.agent.media.MediaItem = withContext(Dispatchers.IO) {
+        val client = remote() ?: throw IllegalStateException("Pair a PC first.")
+        val fmt = if (format.lowercase() == "mp3") "mp3" else "mp4"
+        val info = client.mediaDownload(url, fmt)
+        require(info.transferToken.isNotBlank()) { "The PC did not issue a transfer token." }
+        require(org.kairos.agent.media.PcTransfer.validSize(info.size)) {
+            "The PC file is empty or too large."
+        }
+        require(org.kairos.agent.media.PcTransfer.validSha256(info.sha256)) {
+            "The PC did not provide a valid checksum."
+        }
+        val type = if (fmt == "mp3") "audio" else "video"
+        val directory = media.dir.also { it.mkdirs() }
+        val wanted = org.kairos.agent.media.MediaExportNaming.fileName(info.title, type)
+        val target = org.kairos.agent.media.PcTransfer.uniqueTarget(directory, wanted)
+        val temp = File(directory, ".kairos-pc-${System.currentTimeMillis()}.part")
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        try {
+            java.io.FileOutputStream(temp).use { out ->
+                var offset = 0L
+                while (offset < info.size) {
+                    val want = org.kairos.agent.media.PcTransfer.chunkLength(offset, info.size)
+                    val chunk = client.fileChunk(info.transferToken, offset, want)
+                    if (chunk.data.isEmpty()) throw IllegalStateException("The PC returned an empty chunk.")
+                    if (offset + chunk.data.size > info.size) {
+                        throw IllegalStateException("The PC sent more data than it declared.")
+                    }
+                    out.write(chunk.data)
+                    digest.update(chunk.data)
+                    offset += chunk.data.size
+                    onProgress((offset.toFloat() / info.size).coerceIn(0f, 1f))
+                    if (chunk.eof) break
+                }
+            }
+            if (temp.length() != info.size) throw IllegalStateException("The PC transfer was incomplete.")
+            val actual = org.kairos.agent.media.PcTransfer.hex(digest.digest())
+            if (!actual.equals(info.sha256, ignoreCase = true)) {
+                throw IllegalStateException("PC media checksum mismatch; the download was rejected.")
+            }
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+            var item = org.kairos.agent.media.MediaItem(
+                id = java.util.UUID.randomUUID().toString().replace("-", ""),
+                path = target.path,
+                title = info.title.ifBlank { target.nameWithoutExtension },
+                type = type,
+            )
+            media.index.add(item)
+            val tree = settings.mediaTreeUri
+            if (tree.isNotBlank()) {
+                runCatching {
+                    val exported = mediaExports.export(android.net.Uri.parse(tree), item)
+                    item = item.copy(
+                        exportedUri = exported.uri.toString(),
+                        exportedName = exported.name,
+                        exportedFolder = exported.folder,
+                    )
+                    media.index.add(item)
+                }
+            }
+            item
+        } catch (e: Exception) {
+            temp.delete()
+            target.delete()
+            throw e
+        }
+    }
 
     /** Conversation transcript bound to the current session, with LLM compaction for older turns. */
     inner class SessionAgentMemory : AgentMemory {

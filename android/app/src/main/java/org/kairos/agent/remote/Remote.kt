@@ -228,8 +228,20 @@ class RemoteClient(
         }
     }
 
-    fun plans(): List<RemotePlan> =
-        call("plans").jsonArray.map { parsePlan(it.jsonObject) }
+    /**
+     * The desktop `plans` op lists rows as `[id, goal, status, created_at]` (from SQLite) and does
+     * not include steps; other servers return plan objects. Both shapes are accepted here, and
+     * callers fetch `plan(id)` when they need the steps.
+     */
+    fun plans(limit: Int = 20): List<RemotePlan> =
+        call("plans", buildJsonObject { put("limit", limit.coerceIn(1, 200)) }).jsonArray
+            .mapNotNull { el ->
+                when (el) {
+                    is JsonObject -> parsePlan(el)
+                    is JsonArray -> parsePlanRow(el)
+                    else -> null
+                }
+            }
 
     fun plan(id: String): RemotePlan =
         parsePlan(call("plan", buildJsonObject { put("id", id) }).jsonObject)
@@ -374,10 +386,32 @@ class RemoteClient(
             id = o["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             goal = o["goal"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             status = o["status"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            createdAt = o["created"]?.jsonPrimitive?.longOrNull
-                ?: o["ts"]?.jsonPrimitive?.longOrNull ?: 0,
+            createdAt = listOf("created_at", "created", "ts", "createdAt").firstNotNullOfOrNull { k ->
+                o[k]?.jsonPrimitive?.contentOrNull?.let(::parseTime)?.takeIf { it > 0 }
+            } ?: 0,
             steps = steps,
         )
+    }
+
+    /** Desktop PlannerStore rows: `[id, goal, status, created_at]`. */
+    private fun parsePlanRow(a: JsonArray): RemotePlan? {
+        if (a.size < 3) return null
+        fun cell(i: Int) = (a.getOrNull(i) as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val id = cell(0)
+        return RemotePlan(
+            id = id,
+            goal = cell(1),
+            status = cell(2),
+            createdAt = parseTime(cell(3)),
+            steps = emptyList(),
+        )
+    }
+
+    /** Epoch seconds/millis as text, or an ISO-8601 timestamp; 0 when unknown. */
+    private fun parseTime(value: String): Long {
+        if (value.isBlank()) return 0
+        value.toLongOrNull()?.let { return it }
+        return runCatching { java.time.Instant.parse(value).toEpochMilli() }.getOrDefault(0)
     }
 
     companion object {

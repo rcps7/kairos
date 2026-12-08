@@ -24,6 +24,14 @@
 - Durable job records mark queued/running jobs as interrupted after a process restart.
 - Added a 15-minute WorkManager local health check; it only posts a local notification when a
   recent crash has not already been reported.
+- PC remote now lists durable PC plans, imports them into the local Plans store, and can hand a
+  local plan to the paired PC for execution. The desktop `plans` op lists rows without steps, so
+  the app fetches `plan` details for the cards and for import.
+- Pairing supports scanning the `kairos://pair` QR code through an installed Barcode Scanner app
+  (no camera library or camera permission is bundled), as well as pasting the link.
+- The Media screen can download on the paired PC, verify the PC SHA-256, index the file locally,
+  and export it to the chosen SAF folder. This is the fdroid media path.
+- Operations now lists durable plans with status and step progress.
 
 ## 0.16.7-android.3 (versionCode 5)
 

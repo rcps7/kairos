@@ -152,6 +152,13 @@ property of the **remote protocol**, not of matching UI version numbers:
   saves or tests the pairing automatically; the user must confirm **Save pairing**.
 - In Chat, **Run on -> Paired PC** delegates the turn to the desktop. Chat returns the
   final answer; Plan/Execute polls the desktop job and shows its progress.
+- PC remote lists durable PC plans, imports them locally, and local Plans can be run on the PC.
+- Pair a PC by pasting the `kairos://pair` link or, if a Barcode Scanner app is installed,
+  scanning its QR code. No camera library or camera permission is bundled.
+- **Forget** removes the pairing from this phone; to invalidate the secret everywhere, run
+  `python -m kairos.remote_api pair` again on the PC (it issues a new secret).
+- The Media screen can download on the paired PC and copy the verified file to the phone, with
+  the optional SAF folder export. This is the media path for the fdroid build.
 - The PC remote screen shows job progress and offers best-effort **Cancel job** when the
   desktop advertises cancellation.
 
@@ -171,8 +178,9 @@ property of the **remote protocol**, not of matching UI version numbers:
 
 ## Operations and health
 
-- **More → Operations** shows the live local queue, durable job records, grouped errors,
-  conversation/plan counts, storage, PC pairing, Telegram status and the last health check.
+- **More → Operations** shows the live local queue, durable job records, durable plans with step
+  progress, grouped errors, conversation/plan counts, storage, PC pairing, Telegram status and the
+  last health check.
 - Queued jobs can be cancelled; a running job is cancelled cooperatively and may finish its
   current LLM/tool call.
 - Jobs interrupted by a process restart are marked as interrupted on the next launch.
