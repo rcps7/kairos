@@ -1,6 +1,6 @@
 # KAIROS Roadmap
 
-Current version: **0.23.0** · License: GNU General Public License v3.0 (GPLv3) ·
+Current version: **0.23.1** · License: GNU General Public License v3.0 (GPLv3) ·
 Developed by RC · Repo: https://github.com/rcps7/kairos
 
 This document tracks shipped functionality and the forward plan. Each release is
@@ -9,7 +9,7 @@ published on GitHub Releases with a **signed** `KAIROS-agent-bundle.zip` (plus
 digest and the Ed25519 signature against the pinned public key.
 
 Verification gates for every release: `python -m compileall kairos`,
-`python -m kairos.evaluation` (29/29) and `python -m pytest -q tests` (208 passing).
+`python -m kairos.evaluation` (29/29) and `python -m pytest -q tests` (211 passing).
 
 ---
 
@@ -66,6 +66,7 @@ Verification gates for every release: `python -m compileall kairos`,
 | 0.21.0 | Workflows & proactivity | Durable workflow store/runs; schedule, webhook, file, email and git triggers; conditions; agent/ask, skill, notify and artifact actions; approvals and run history; GUI workflow builder; daily briefing; Google Calendar connector; workflow webhook integration. |
 | 0.22.0 | Local models & routing | Ollama/LM Studio/llama.cpp presets with keyless local providers; capability/latency probing; privacy/local-first/cost/latency routing; ordered fallback chains across providers; offline mode; GUI routing controls and provider probe. |
 | 0.23.0 | Skill ecosystem & sandbox 2.0 | Signed skill bundles with manifests/permissions; install/update/uninstall/revocation; package loading with read-only signed sources; permission-gated RPC; Docker no-network/read-only/CPU/memory/PID limits; Windows Job Objects; lint/test harness; signed static marketplace index; GUI install/validate. |
+| 0.23.1 | GUI refinement | Two-column workspace (removed the fixed third panel) with a two-column skill-tool palette; quick actions in a header dropdown; system status top-right; update check in the lower-left status bar; larger Knowledge Graph with a roomy entity editor; scrollable Agent Settings sized to the parent window. |
 | 0.16.5 | Browser Agent | Renamed **Web Designer → Browser Agent** (left panel + toolbar + Tools menu; always reachable; `browser_control` granted to all built-ins). Detects installed/running browsers and can **launch controlled** (Chrome/Edge/Brave/Vivaldi/Opera/Firefox) or **attach** over CDP. Rich actions: browse, fill/type, click by selector/text/coords, form fill, uploads (gated), JS (gated), screenshots, CAPTCHA detection + human-in-the-loop, and a goal-driven design loop with optional vision assist and `ask_user`. New modules `browsers.py`; tools `browser_*`; Telegram `/browser`. |
 
 Plan A is **fully complete**; Plan B's wave backlog is **fully complete**.

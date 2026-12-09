@@ -1246,6 +1246,70 @@ class PendingDialog(QDialog):
         self.refresh()
 
 
+class GraphEntityDialog(QDialog):
+    """A roomy editor for a single knowledge-graph entity."""
+
+    def __init__(self, engine, entity, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.entity = entity or {}
+        self.setWindowTitle("Edit Entity")
+        self.setStyleSheet(_dialog_style())
+        self.setMinimumSize(560, 430)
+        self.resize(680, 520)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(10)
+
+        form = QFormLayout()
+        form.setSpacing(9)
+        self.name_edit = QLineEdit(self.entity.get("name", ""))
+        self.name_edit.setPlaceholderText("Entity name")
+        self.kind_edit = QLineEdit(self.entity.get("kind", ""))
+        self.kind_edit.setPlaceholderText("person, project, concept, place...")
+        form.addRow("Name:", self.name_edit)
+        form.addRow("Kind:", self.kind_edit)
+        layout.addLayout(form)
+
+        summary_lbl = QLabel("Summary")
+        summary_lbl.setStyleSheet(f"color: {TEXT_GREY}; font-family: 'Segoe UI', sans-serif;")
+        layout.addWidget(summary_lbl)
+        self.summary_edit = QTextEdit()
+        self.summary_edit.setPlainText(self.entity.get("summary", "") or "")
+        self.summary_edit.setPlaceholderText(
+            "What should Kairos remember about this entity?")
+        self.summary_edit.setMinimumHeight(200)
+        layout.addWidget(self.summary_edit, 1)
+
+        meta = QLabel(
+            f"ID: {self.entity.get('id', '-')}    "
+            f"Mentions: {self.entity.get('mentions', 0)}")
+        meta.setStyleSheet(f"color: {TEXT_GREY}; font-family: 'Consolas', monospace;")
+        layout.addWidget(meta)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.save)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.name_edit.setFocus()
+
+    def save(self):
+        name = self.name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Kairos", "The entity needs a name.")
+            return
+        try:
+            self.engine.graph_update_entity(
+                self.entity.get("id"), name=name,
+                kind=self.kind_edit.text().strip(),
+                summary=self.summary_edit.toPlainText().strip())
+        except Exception as exc:
+            QMessageBox.warning(self, "Kairos", f"Could not save entity: {exc}")
+            return
+        self.accept()
+
+
 class GraphDialog(QDialog):
     """Search, edit and delete long-term knowledge graph data."""
 
@@ -1254,7 +1318,8 @@ class GraphDialog(QDialog):
         self.engine = engine
         self.setWindowTitle("Knowledge Graph")
         self.setStyleSheet(_dialog_style())
-        self.resize(860, 600)
+        self.setMinimumSize(900, 600)
+        self.resize(1120, 780)
         layout = QVBoxLayout(self)
 
         top = QHBoxLayout()
@@ -1272,12 +1337,25 @@ class GraphDialog(QDialog):
 
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Type", "Name", "Detail"])
-        self.tree.setColumnWidth(0, 90)
-        self.tree.setColumnWidth(1, 220)
+        self.tree.setColumnWidth(0, 100)
+        self.tree.setColumnWidth(1, 260)
+        self.tree.setAlternatingRowColors(True)
+        self.tree.setUniformRowHeights(True)
+        self.tree.setStyleSheet(
+            f"QTreeWidget {{ background-color: {BG_INPUT}; color: {TEXT}; "
+            f"alternate-background-color: #1a2029; border: 1px solid {BORDER}; "
+            f"border-radius: 4px; }}"
+            f"QTreeWidget::item {{ padding: 5px 4px; }}"
+            f"QTreeWidget::item:selected {{ background-color: {GREEN_DIM}; "
+            f"color: {BG_DARK}; }}"
+            f"QHeaderView::section {{ background-color: {BG_BUTTON}; color: {TEXT_GREY}; "
+            f"border: none; border-right: 1px solid {BORDER}; padding: 6px; }}")
+        self.tree.itemDoubleClicked.connect(lambda *_: self.edit_entity())
         layout.addWidget(self.tree, 1)
 
         self.stats_label = QLabel("")
         self.stats_label.setStyleSheet(f"color: {TEXT_GREY};")
+        self.stats_label.setWordWrap(True)
         layout.addWidget(self.stats_label)
 
         row = QHBoxLayout()
@@ -1362,25 +1440,19 @@ class GraphDialog(QDialog):
         if not sel or sel[0] != "entity":
             QMessageBox.information(self, "Kairos", "Select an entity first.")
             return
-        from PySide6.QtWidgets import QInputDialog
         eid = sel[1]
         current = None
         for e in self.engine.graph_list_entities():
             if e["id"] == eid:
                 current = e
                 break
-        name, ok = QInputDialog.getText(self, "Edit Entity", "Name:", text=(current or {}).get("name", ""))
-        if not ok:
+        if current is None:
+            QMessageBox.information(self, "Kairos", "That entity is no longer available.")
             return
-        kind, ok2 = QInputDialog.getText(self, "Edit Entity", "Kind:", text=(current or {}).get("kind", ""))
-        if not ok2:
-            return
-        summary, ok3 = QInputDialog.getText(self, "Edit Entity", "Summary:", text=(current or {}).get("summary", ""))
-        if not ok3:
-            return
-        self.engine.graph_update_entity(eid, name=name.strip(), kind=kind.strip(), summary=summary.strip())
-        self._update_stats()
-        self.refresh()
+        dialog = GraphEntityDialog(self.engine, current, self)
+        if dialog.exec():
+            self._update_stats()
+            self.refresh()
 
     def delete_selected(self):
         sel = self._selected()
@@ -2039,11 +2111,38 @@ class AgentSettingsDialog(QDialog):
         self.engine = engine
         self.setWindowTitle("Agent Settings")
         self.setStyleSheet(_dialog_style())
-        self.resize(640, 720)
+        if parent is not None and parent.width() > 200:
+            width = min(820, max(600, int(parent.width() * 0.62)))
+            height = min(900, max(480, int(parent.height() * 0.84)))
+        else:
+            width, height = 700, 760
+        self.setMinimumSize(560, 420)
+        self.resize(width, height)
         import json as _json
         cfg = engine.config
         agent = cfg.get("agent", {}) or {}
-        layout = QVBoxLayout(self)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        content = QWidget()
+        _dark = QPalette(content.palette())
+        _dark.setColor(QPalette.Window, QColor(BG_DARK))
+        content.setPalette(_dark)
+        content.setAutoFillBackground(True)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(18, 16, 18, 12)
+        layout.setSpacing(10)
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
+
+        buttons_row = QHBoxLayout()
+        buttons_row.setContentsMargins(18, 8, 18, 14)
+        outer.addLayout(buttons_row)
 
         base = QGroupBox("Agent")
         bf = QFormLayout(base)
@@ -2128,6 +2227,7 @@ class AgentSettingsDialog(QDialog):
         mf.addWidget(QLabel("MCP servers (JSON):"))
         self.mcp_edit = QTextEdit()
         self.mcp_edit.setFont(QFont("Consolas", 9))
+        self.mcp_edit.setMinimumHeight(130)
         self.mcp_edit.setPlainText(_json.dumps((cfg.get("mcp", {}) or {}).get("servers", {}), indent=2))
         mf.addWidget(self.mcp_edit, 1)
         srv_cfg = (cfg.get("mcp", {}) or {}).get("server", {}) or {}
@@ -2184,7 +2284,9 @@ class AgentSettingsDialog(QDialog):
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
-        layout.addWidget(btns)
+        layout.addStretch()
+        buttons_row.addStretch()
+        buttons_row.addWidget(btns)
 
     def _probe_provider(self):
         try:

@@ -8,7 +8,8 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog  # noqa: E402
 
 from kairos.gui.main_window import KairosGUI  # noqa: E402
 
@@ -149,3 +150,73 @@ def test_browser_agent_dialog_constructs():
     assert dlg.windowTitle() == "Browser Agent"
     assert dlg.mode_combo.count() == 3
     dlg.deleteLater()
+
+
+def test_compact_layout_puts_status_and_actions_in_header():
+    _app()
+    gui = KairosGUI(_Engine())
+
+    # The old fixed third column is gone; the console gets the freed space.
+    assert gui.centralWidget().count() == 2
+    assert "General" in gui.system_status.text()
+    assert "moonshot" in gui.system_status.text()
+    assert gui.quick_actions_btn.menu() is not None
+    labels = [a.text() for a in gui.quick_actions_btn.menu().actions()]
+    assert "Storage" in labels
+    assert "KILL SWITCH" in labels
+    # Update control moved from the menu corner into the lower-left status bar.
+    assert gui.statusBar().isAncestorOf(gui.update_btn)
+    assert gui.menuBar().cornerWidget(Qt.TopRightCorner) is None
+    gui.deleteLater()
+
+
+class _GraphEngine:
+    def __init__(self):
+        self.updated = None
+
+    def graph_update_entity(self, eid, name=None, kind=None, summary=None):
+        self.updated = (eid, name, kind, summary)
+        return True
+
+
+def test_graph_entity_editor_is_roomy_and_saves():
+    _app()
+    from kairos.gui.dialogs import GraphEntityDialog
+    eng = _GraphEngine()
+    dlg = GraphEntityDialog(eng, {"id": "e1", "name": "Ada", "kind": "person",
+                                  "summary": "old", "mentions": 4})
+    assert dlg.summary_edit.minimumHeight() >= 200
+    assert "Ada" == dlg.name_edit.text()
+    dlg.name_edit.setText("Ada Lovelace")
+    dlg.summary_edit.setPlainText("Mathematician")
+    dlg.save()
+    assert eng.updated == ("e1", "Ada Lovelace", "person", "Mathematician")
+    assert dlg.result() == QDialog.Accepted
+    dlg.deleteLater()
+
+
+class _AgentEngine:
+    def __init__(self):
+        self.config = {"agent": {}, "llm": {"routing": {}}, "mcp": {},
+                       "connectors": {}, "discord": {}}
+
+    class _LLM:
+        @staticmethod
+        def list_providers():
+            return []
+
+    llm = _LLM()
+
+
+def test_agent_settings_scrolls_and_fits_parent():
+    _app()
+    from PySide6.QtWidgets import QScrollArea, QWidget
+    from kairos.gui.dialogs import AgentSettingsDialog
+    parent = QWidget()
+    parent.resize(1200, 800)
+    dlg = AgentSettingsDialog(_AgentEngine(), parent)
+    assert dlg.findChild(QScrollArea) is not None
+    assert dlg.height() <= parent.height()
+    assert dlg.width() <= parent.width()
+    dlg.deleteLater()
+    parent.deleteLater()
