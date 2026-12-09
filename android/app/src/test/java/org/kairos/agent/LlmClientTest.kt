@@ -45,7 +45,8 @@ class LlmClientTest {
                     "data: {\"choices\":[{\"delta\":{\"content\":\"ng\"}}]}\n\ndata: [DONE]\n\n"))
             s.start()
             val parts = mutableListOf<String>()
-            val r = c.chat(s.url("/chat/completions").toString(), "k", "m", listOf(ChatMessage("user", "ping"))) { parts += it }
+            val r = c.chat(s.url("/chat/completions").toString(), "k", "m",
+                listOf(ChatMessage("user", "ping")), onDelta = { parts += it })
             assertEquals("pong", r.text); assertEquals(listOf("po", "ng"), parts)
         }
     }
@@ -59,6 +60,33 @@ class LlmClientTest {
             s.enqueue(MockResponse().setBody("""{"data":[{"id":"z"}]}""")); s.start()
             assertEquals(listOf("z"), c.listModels(s.url("/v1/chat/completions").toString(), "k"))
             assertEquals("/v1/models", s.takeRequest().path)
+        }
+    }
+
+    @Test fun localChatWithoutKeySendsNoAuthorization() = runTest {
+        MockWebServer().use { s ->
+            s.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"local ok"}}]}"""))
+            s.start()
+            val r = c.chat(s.url("/v1/chat/completions").toString(), "", "llama3.2",
+                listOf(ChatMessage("user", "ping")), requireKey = false)
+            assertEquals("local ok", r.text)
+            assertNull("local servers must not receive an Authorization header",
+                s.takeRequest().getHeader("Authorization"))
+        }
+    }
+
+    @Test fun latencyProbeMeasuresAndRejectsFailures() = runTest {
+        MockWebServer().use { s ->
+            s.enqueue(MockResponse().setBody("""{"data":[{"id":"m"}]}"""))
+            s.start()
+            val ok = c.latency(s.url("/v1/chat/completions").toString(), "", requireKey = false)
+            assertNotNull(ok)
+            assertTrue("latency should be non-negative", (ok ?: -1) >= 0)
+            assertTrue(s.takeRequest().path!!.endsWith("/v1/models"))
+
+            s.enqueue(MockResponse().setResponseCode(500).setBody("nope"))
+            assertNull(c.latency(s.url("/v1/chat/completions").toString(), "", requireKey = false))
+            assertNull(c.latency("", "", requireKey = false))
         }
     }
 }

@@ -82,6 +82,34 @@ class Settings(context: Context) {
         get() = p.getBoolean("workflow_notifications", true)
         set(v) = p.edit().putBoolean("workflow_notifications", v).apply()
 
+    // ---- Provider routing (desktop llm.routing / llm.offline_mode) ----
+    /** No web tools, no cloud providers: only local/LAN LLM endpoints are eligible. */
+    var offlineMode: Boolean
+        get() = p.getBoolean("offline_mode", false)
+        set(v) = p.edit().putBoolean("offline_mode", v).apply()
+    /** Keep prompts on local/LAN providers even when the network is available. */
+    var privacyMode: Boolean
+        get() = p.getBoolean("privacy_mode", false)
+        set(v) = p.edit().putBoolean("privacy_mode", v).apply()
+    /** manual | local_first | latency */
+    var routingMode: String
+        get() = p.getString("routing_mode", "manual")!!
+        set(v) = p.edit().putString("routing_mode",
+            v.takeIf { it in setOf("manual", "local_first", "latency") } ?: "manual").apply()
+    /** Provider ids tried after the active one, in order. */
+    var fallbackChain: List<String>
+        get() = parseList(p.getString("fallback_chain", ""))
+        set(v) = p.edit().putString("fallback_chain", v.distinct().joinToString(",")).apply()
+    /** Providers explicitly marked local in addition to URL detection. */
+    var localProviders: List<String>
+        get() = parseList(p.getString("local_providers", ""))
+        set(v) = p.edit().putString("local_providers", v.distinct().joinToString(",")).apply()
+
+    fun latency(pid: String): Long = p.getLong("latency_$pid", 0L)
+    fun setLatency(pid: String, ms: Long) =
+        p.edit().putLong("latency_$pid", ms.coerceAtLeast(0)).apply()
+
+
     /** "local" runs the on-device engine; "pc" delegates the turn to the paired desktop. */
     var chatTarget: String
         get() = p.getString("chat_target", "local")!!
@@ -170,5 +198,9 @@ class Settings(context: Context) {
         /** Desktop _allowed_ids: ints from a list; invalid entries are skipped; empty denies everyone. */
         fun parseAllowedIds(raw: String): Set<Long> =
             raw.split(',', ' ', '\n', ';').mapNotNull { it.trim().toLongOrNull() }.toSet()
+
+        /** Comma-separated provider ids used by the routing settings. */
+        fun parseList(value: String?): List<String> =
+            value.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
     }
 }

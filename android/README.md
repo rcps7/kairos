@@ -217,6 +217,24 @@ property of the **remote protocol**, not of matching UI version numbers:
 - Notifications are local (no relay). On Android 13+ the app asks for the notification permission
   when the briefing is enabled; if denied, briefings and approvals remain visible in the app.
 
+## Local models, privacy and fallback
+
+- **More → Model routing** lists active/local providers, privacy switches, local server addresses,
+  and the fallback chain.
+- Presets: **Ollama** (`…:11434`), **LM Studio** (`…:1234`) and **llama.cpp** (`…:8080`), all
+  OpenAI-compatible. On a phone `127.0.0.1` is the phone itself — edit the URL to your PC's LAN
+  address, e.g. `http://192.168.1.20:11434/v1/chat/completions`. No API key is sent to local
+  endpoints, and a blank key is accepted.
+- **Privacy mode** only allows endpoints that are loopback, private IPv4 (10/8, 172.16/12,
+  192.168/16, link-local), `.local`, local IPv6, or a preset explicitly marked local.
+  **Offline mode** adds the same restriction and disables web search, page learning/scraping and
+  media download (they return a clear "offline mode" message). Email, Git and serial still use
+  their own configured endpoints and permissions.
+- **Order:** *As configured* (active, then fallbacks), *Local first*, or *Fastest* using the
+  `/models` latency probe (6 s timeout; unknown providers sort last).
+- **Fallback chain:** tried in order after the active provider; token budgets are checked per
+  provider, and a provider that already streamed text is not retried.
+
 ## Operations and health
 
 - **More → Operations** shows the live local queue, durable job records, durable plans with step

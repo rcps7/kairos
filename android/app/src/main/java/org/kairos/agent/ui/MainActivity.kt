@@ -248,7 +248,10 @@ class MainViewModel(app: android.app.Application) : AndroidViewModel(app) {
     fun refreshModels(pid: String, onDone: (List<String>) -> Unit) = viewModelScope.launch {
         status = "Fetching models…"
         status = try {
-            val models = k.llm.listModels(k.settings.apiUrl(pid), k.secrets.get(SecureStore.apiKeyName(pid)).orEmpty())
+            val url = k.settings.apiUrl(pid)
+            val models = k.llm.listModels(url,
+                k.secrets.get(SecureStore.apiKeyName(pid)).orEmpty(),
+                requireKey = !Providers.isLocal(pid, url))
             k.settings.setCachedModels(pid, models); onDone(models)
             if (models.isEmpty()) "No models reported by this endpoint" else "${models.size} models"
         } catch (e: Exception) {
@@ -293,12 +296,13 @@ fun KairosRoot(vm: MainViewModel, app: KairosApp) {
     )
     val primaryTags = listOf("Chat", "Provider", "Characters", "Library", "Plans")
     val secondary = listOf(6 to "Connect", 7 to "Skills", 8 to "Git", 9 to "Media", 10 to "PC",
-        11 to "Browser", 12 to "Serial", 15 to "Automations", 14 to "Operations", 3 to "Memory",
-        13 to "Update")
+        11 to "Browser", 12 to "Serial", 15 to "Automations", 16 to "Routing", 14 to "Operations",
+        3 to "Memory", 13 to "Update")
     val secondaryLabel = mapOf("Memory" to "Memory", "Connect" to "Email & Telegram",
         "Skills" to "Skills", "Git" to "Git", "Media" to "Media & Voice",
         "PC" to "PC remote", "Browser" to "Browser agent", "Serial" to "USB serial",
-        "Update" to "App update", "Operations" to "Operations", "Automations" to "Automations")
+        "Update" to "App update", "Operations" to "Operations", "Automations" to "Automations",
+        "Routing" to "Model routing")
     var confirmClear by remember { mutableStateOf(false) }
     LaunchedEffect(vm.pendingPairLink) {
         if (vm.pendingPairLink != null) tab = 10
@@ -345,7 +349,8 @@ fun KairosRoot(vm: MainViewModel, app: KairosApp) {
                                 "Skills" to "\u2699", "Git" to "\uD83C\uDF33", "Media" to "\u25B6",
                                 "PC" to "\uD83D\uDCBB", "Browser" to "\uD83C\uDF10",
                                 "Serial" to "\uD83D\uDD0C", "Update" to "\u21BB",
-                                "Operations" to "\u25A3", "Automations" to "\u23F0")
+                                "Operations" to "\u25A3", "Automations" to "\u23F0",
+                                "Routing" to "\u21C4")
                             secondary.forEach { (i, t) ->
                                 DropdownMenuItem(
                                     text = { Text(secondaryLabel[t] ?: t) },
@@ -409,6 +414,7 @@ fun KairosRoot(vm: MainViewModel, app: KairosApp) {
                     13 -> UpdateScreen()
                     14 -> OperationsScreen(app)
                     15 -> AutomationsScreen(app)
+                    16 -> RoutingScreen(app)
                     else -> OperationsScreen(app)
                 }
             }
@@ -1942,6 +1948,7 @@ fun MediaScreen(app: KairosApp) {
 
     fun start(fmt: String) {
         if (!app.characters.can("download_media")) { line = "'${app.characters.active().name}' is not permitted to download media."; return }
+        if (app.settings.offlineMode) { line = "Offline mode is enabled; media download is disabled."; return }
         val id = java.util.UUID.randomUUID().toString(); procId = id; progress = 0f; line = "Preparing yt-dlp (first run unpacks it)…"
         app.mediaScope.launch {
             val msg = try {

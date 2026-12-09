@@ -59,6 +59,7 @@ object GoldenTasks {
             "citation_markers" to { checkCitationMarkers(characters) },
             "budget_guard" to ::checkBudgetGuard,
             "transfer_guard" to ::checkTransferGuard,
+            "routing_privacy" to ::checkRouting,
             "plan_store" to ::checkPlanStore,
         )
         val results = checks.map { (name, check) ->
@@ -172,5 +173,28 @@ object GoldenTasks {
         require(plan.status == "done" && plan.steps[0].status == "done") { "status not persisted" }
         val added = store.addStep(id, "three")
         require(store.get(id)!!.steps.last().id == added) { "added step not appended" }
+    }
+
+    private fun checkRouting() {
+        val targets = mapOf(
+            "cloud" to org.kairos.agent.llm.RouteTarget(
+                "cloud", "https://api.example.com/v1/chat/completions", "m", false),
+            "lan" to org.kairos.agent.llm.RouteTarget(
+                "lan", "http://192.168.1.20:11434/v1/chat/completions", "m", true),
+        )
+        require(
+            org.kairos.agent.llm.Routing.chain(
+                "cloud", listOf("lan"), targets, localOnly = true) == listOf("lan"),
+        ) { "privacy filter did not drop the cloud provider" }
+        require(
+            org.kairos.agent.llm.Routing.chain(
+                "cloud", listOf("lan", "cloud"), targets) == listOf("cloud", "lan"),
+        ) { "fallback chain must keep order and dedupe" }
+        require(org.kairos.agent.llm.Providers.isLocalUrl("http://127.0.0.1:11434/v1")) {
+            "loopback not detected as local"
+        }
+        require(!org.kairos.agent.llm.Providers.isLocalUrl("https://api.example.com/v1")) {
+            "public endpoint classified as local"
+        }
     }
 }

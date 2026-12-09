@@ -25,6 +25,10 @@ class ProvidersTest {
     }
 
     @Test fun presetsMatchDesktop() {
-        assertEquals(listOf("moonshot", "deepseek", "openai", "openrouter", "groq", "custom"), Providers.PRESETS.map { it.id })
+        assertEquals(
+            listOf("moonshot", "deepseek", "openai", "openrouter", "groq",
+                "ollama", "lmstudio", "llamacpp", "custom"),
+            Providers.PRESETS.map { it.id },
+        )
     }
 }

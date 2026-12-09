@@ -117,6 +117,12 @@ fun OperationsScreen(app: KairosApp) {
                 HealthRow("Plans", "${plans.size} shown")
                 HealthRow("Storage", formatBytes(storageBytes))
                 HealthRow("PC pairing", if (app.remote() != null) "paired" else "not paired")
+                HealthRow("Routing", app.lastLlmRoute ?: "no calls yet")
+                HealthRow("Privacy", when {
+                    app.settings.offlineMode -> "offline (local only, web off)"
+                    app.settings.privacyMode -> "local/LAN only"
+                    else -> "standard"
+                })
                 HealthRow("Telegram", org.kairos.agent.telegram.TelegramService.status)
                 HealthRow("Last health check", formatTime(app.settings.lastHealthCheck))
                 HealthRow("Recorded errors", "${errors.size} shown")

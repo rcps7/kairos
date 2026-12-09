@@ -24,12 +24,19 @@ class WebTools(
     private val summarize: suspend (String) -> String,
     private val library: Library,
     private val fallback: ToolRunner? = null,
+    /** Offline mode disables every network tool with a clear message. */
+    private val networkAllowed: () -> Boolean = { true },
 ) : ToolRunner {
 
     data class Learned(val id: String, val url: String, val title: String, val summary: String)
 
+    private fun requireNetwork() {
+        if (!networkAllowed()) throw SecurityException("Offline mode is enabled; web tools are disabled.")
+    }
+
     suspend fun learn(url: String): Learned {
         require(characters.can("learn_web")) { "learn_web" }
+        requireNetwork()
         val page = fetch(url)
         val summary = summarize(summarizePrompt(page.text))
         val id = library.add(url, page.title, page.html, page.text, summary)
@@ -37,6 +44,7 @@ class WebTools(
     }
 
     override suspend fun run(call: ToolCall): String = try {
+        if (call.name in setOf("web_search", "learn_web", "scrape")) requireNetwork()
         when (call.name) {
             "web_search" -> {
                 if (!characters.can("web_search")) throw SecurityException("web_search")

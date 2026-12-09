@@ -95,8 +95,39 @@ class KairosApp : Application() {
     @Volatile
     var budgetNotice: String? = null
 
+    /** Provider/model that answered the last completion (fallback attempts are marked). */
+    @Volatile
+    var lastLlmRoute: String? = null
+
     /** Rough token estimate for providers that do not report `usage` (streaming responses). */
     private fun estimateTokens(text: String): Int = (text.length + 3) / 4
+
+    /** Current provider endpoints, models and local/LAN classification. */
+    fun routeTargets(): Map<String, org.kairos.agent.llm.RouteTarget> {
+        val explicit = settings.localProviders.toSet()
+        return org.kairos.agent.llm.Providers.PRESETS.associate { preset ->
+            val url = settings.apiUrl(preset.id)
+            preset.id to org.kairos.agent.llm.RouteTarget(
+                id = preset.id,
+                apiUrl = url,
+                model = settings.model(preset.id),
+                local = preset.local || preset.id in explicit ||
+                    org.kairos.agent.llm.Providers.isLocalUrl(url),
+            )
+        }
+    }
+
+    /** Ordered provider ids for the active privacy, offline and routing settings. */
+    fun providerChain(
+        targets: Map<String, org.kairos.agent.llm.RouteTarget> = routeTargets(),
+    ): List<String> = org.kairos.agent.llm.Routing.chain(
+        active = settings.activeProvider,
+        fallbacks = settings.fallbackChain,
+        targets = targets,
+        localOnly = settings.privacyMode || settings.offlineMode,
+        mode = settings.routingMode,
+        latencyMs = targets.keys.associateWith { settings.latency(it) },
+    )
 
     val speaker by lazy { org.kairos.agent.voice.Speaker(this) }
     /** yt-dlp/ffmpeg are unpacked on first use (a few seconds), not at app start. */
@@ -304,38 +335,75 @@ class KairosApp : Application() {
             CharacterRegistry.parsePack(assets.open("characters.json").bufferedReader().readText())
         ).also { it.activeId = settings.activeCharacter }
         backend = ChatBackend { messages, onDelta ->
-            val pid = settings.activeProvider
-            val model = settings.model(pid)
-            val warnAt = settings.usageWarnPercent
-            val before = usage.evaluate(pid, model, warnAt)
-            if (before.state == org.kairos.agent.data.BudgetState.BLOCKED) {
+            val targets = routeTargets()
+            val chain = providerChain(targets)
+            if (chain.isEmpty()) {
                 throw org.kairos.agent.llm.LlmException(
-                    "Daily token budget reached for ${before.provider}/${before.model}: " +
-                        "${before.used} of ${before.limit} used today. Raise the budget in " +
-                        "Sessions → Usage & budgets, or try again tomorrow.")
+                    "No eligible LLM provider. Privacy/offline mode only allows local/LAN " +
+                        "endpoints; configure Ollama, LM Studio or llama.cpp in Routing, or turn " +
+                        "the mode off.")
             }
-            val res = llm.chat(settings.apiUrl(pid), secrets.get(SecureStore.apiKeyName(pid)).orEmpty(),
-                model, messages, onDelta = onDelta)
-            // Streaming responses usually omit usage; estimate from characters so budgets still apply.
-            val usageCount = res.usage ?: org.kairos.agent.llm.Usage(
-                estimateTokens(messages.joinToString("\n") { it.content }), estimateTokens(res.text))
-            usage.record(pid, model, usageCount.promptTokens, usageCount.completionTokens)
-            val after = usage.evaluate(pid, model, warnAt)
-            if (after.state == org.kairos.agent.data.BudgetState.WARN &&
-                usage.markWarned(pid, model)) {
-                budgetNotice = "Budget warning: ${after.provider}/${after.model} used " +
-                    "${after.used} of ${after.limit} tokens today (${after.percent}%)."
+            val warnAt = settings.usageWarnPercent
+            var lastError: Exception? = null
+            var emitted = false
+            for ((index, pid) in chain.withIndex()) {
+                val target = targets[pid] ?: continue
+                val model = target.model
+                val decision = usage.evaluate(pid, model, warnAt)
+                if (decision.state == org.kairos.agent.data.BudgetState.BLOCKED) {
+                    lastError = org.kairos.agent.llm.LlmException(
+                        "Daily token budget reached for $pid/$model: ${decision.used} of " +
+                            "${decision.limit} used today. Raise it in Sessions → Usage & budgets.")
+                    continue
+                }
+                val wrapped = onDelta?.takeIf { !emitted }?.let { out ->
+                    { piece: String -> emitted = true; out(piece) }
+                }
+                try {
+                    val res = llm.chat(
+                        target.apiUrl,
+                        secrets.get(SecureStore.apiKeyName(pid)).orEmpty(),
+                        model, messages,
+                        onDelta = wrapped,
+                        requireKey = !target.local,
+                    )
+                    // Streaming responses usually omit usage; estimate from characters.
+                    val count = res.usage ?: org.kairos.agent.llm.Usage(
+                        estimateTokens(messages.joinToString("\n") { it.content }),
+                        estimateTokens(res.text))
+                    usage.record(pid, model, count.promptTokens, count.completionTokens)
+                    val after = usage.evaluate(pid, model, warnAt)
+                    if (after.state == org.kairos.agent.data.BudgetState.WARN &&
+                        usage.markWarned(pid, model)) {
+                        budgetNotice = "Budget warning: ${after.provider}/${after.model} used " +
+                            "${after.used} of ${after.limit} tokens today (${after.percent}%)."
+                    }
+                    lastLlmRoute = "$pid · $model" + if (index > 0) " (fallback)" else ""
+                    return@ChatBackend res.text
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    if (emitted) throw org.kairos.agent.llm.LlmException(
+                        "Provider $pid failed mid-stream (${e.message}). Text was already shown, " +
+                            "so no fallback was attempted.")
+                }
             }
-            res.text
+            throw lastError ?: org.kairos.agent.llm.LlmException("All LLM providers failed.")
         }
         val skillHost = object : SkillHost {
             private fun need(cap: String) { if (!characters.can(cap)) throw SecurityException("not permitted: $cap") }
+            private fun needNetwork() {
+                if (settings.offlineMode) throw SecurityException(
+                    "Offline mode is enabled; web tools are disabled.")
+            }
             override suspend fun askLlm(prompt: String) = backend.complete(listOf(ChatMessage("user", prompt)), null)
-            override suspend fun searchWeb(query: String, maxResults: Int): JsonElement { need("web_search")
+            override suspend fun searchWeb(query: String, maxResults: Int): JsonElement {
+                need("web_search"); needNetwork()
                 return JsonArray(searcher.search(query, maxResults).map { buildJsonObject { put("title", it.title); put("url", it.url); put("description", it.description) } }) }
-            override suspend fun scrapePage(url: String): JsonElement { need("learn_web")
+            override suspend fun scrapePage(url: String): JsonElement { need("learn_web"); needNetwork()
                 val p = scraper.fetch(url); return buildJsonObject { put("title", p.title); put("text", p.text.take(20000)) } }
-            override suspend fun learnFromPage(url: String): JsonElement { need("learn_web")
+            override suspend fun learnFromPage(url: String): JsonElement { need("learn_web"); needNetwork()
                 val l = webTools.learn(url); return buildJsonObject { put("title", l.title); put("summary", l.summary) } }
             override suspend fun addMemory(content: String): Boolean { need("memory"); return store.remember(content) }
             override suspend fun recall(query: String, limit: Int): JsonElement { need("memory")
@@ -344,6 +412,25 @@ class KairosApp : Application() {
         org.kairos.agent.git.AndroidSystemReader.install(java.io.File(filesDir, "git-home"))
         git = GitTool(java.io.File(filesDir, "repos")) { gitConfig() }
         skills = SkillManager(java.io.File(filesDir, "skills"), SkillSandbox(skillHost))
+        val browserTool = org.kairos.agent.agent.BrowserTools(
+            characters, { browserAgent },
+            org.kairos.agent.agent.SerialTools(
+                characters, { serialPorts }, allowWrite = { settings.serialWriteAllowed }),
+        )
+        val mediaTool = org.kairos.agent.agent.MediaTools(
+            characters, { media }, browserTool,
+            networkAllowed = { !settings.offlineMode },
+        )
+        val localTools = PlanTools(
+            store,
+            EmailTools(
+                characters, EmailClient { emailConfig() },
+                SkillTools(
+                    characters, skills,
+                    GitTools(characters, git, mediaTool),
+                ),
+            ),
+        )
         webTools = WebTools(
             characters,
             search = { q, n -> searcher.search(q, n) },
@@ -353,8 +440,8 @@ class KairosApp : Application() {
                 override fun add(url: String, title: String, html: String, text: String, summary: String) =
                     store.addDocument(url, title, html, text, summary)
             },
-            fallback = PlanTools(store, EmailTools(characters, EmailClient { emailConfig() }, SkillTools(characters, skills, GitTools(characters, git, org.kairos.agent.agent.MediaTools(characters, { media },
-                org.kairos.agent.agent.BrowserTools(characters, { browserAgent }, org.kairos.agent.agent.SerialTools(characters, { serialPorts }, allowWrite = { settings.serialWriteAllowed }))))))),
+            fallback = localTools,
+            networkAllowed = { !settings.offlineMode },
         )
         email = EmailClient { emailConfig() }
         engine = Engine(characters, chatMemory, backend, tools = webTools)
@@ -421,7 +508,11 @@ class AppBotHost(private val app: KairosApp) : BotHost {
         app.compactSessionIfNeeded(sessionId)
         app.engine.chat(prompt, onDelta)
     }
-    override suspend fun search(query: String) = app.searcher.search(query, 10).map { Triple(it.title, it.url, it.description) }
+    override suspend fun search(query: String) = run {
+        if (app.settings.offlineMode) throw IllegalStateException(
+            "Offline mode is enabled; web search is disabled.")
+        app.searcher.search(query, 10).map { Triple(it.title, it.url, it.description) }
+    }
     override suspend fun learn(url: String) = app.webTools.learn(url).let { it.title to it.summary }
     override suspend fun readMail(limit: Int): List<MailItem> = app.email.readMail(limit)
     override suspend fun sendMail(to: String, subject: String, body: String) { app.email.sendMail(to, subject, body) }

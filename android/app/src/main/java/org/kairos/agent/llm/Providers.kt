@@ -2,7 +2,16 @@
 // KAIROS for Android — Developed by RC. Port of kairos/main.py LLM_PRESETS.
 package org.kairos.agent.llm
 
-data class ProviderPreset(val id: String, val name: String, val apiUrl: String, val model: String)
+import java.net.URI
+
+data class ProviderPreset(
+    val id: String,
+    val name: String,
+    val apiUrl: String,
+    val model: String,
+    /** Local/LAN servers accept requests without an API key. */
+    val local: Boolean = false,
+)
 
 object Providers {
     val PRESETS = listOf(
@@ -11,6 +20,9 @@ object Providers {
         ProviderPreset("openai", "OpenAI", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini"),
         ProviderPreset("openrouter", "OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "openrouter/auto"),
         ProviderPreset("groq", "Groq", "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile"),
+        ProviderPreset("ollama", "Ollama (local)", "http://127.0.0.1:11434/v1/chat/completions", "llama3.2", local = true),
+        ProviderPreset("lmstudio", "LM Studio (local)", "http://127.0.0.1:1234/v1/chat/completions", "local-model", local = true),
+        ProviderPreset("llamacpp", "llama.cpp (local)", "http://127.0.0.1:8080/v1/chat/completions", "local-model", local = true),
         ProviderPreset("custom", "Custom (OpenAI-compatible)", "", ""),
     )
 
@@ -22,6 +34,9 @@ object Providers {
         "openai" to listOf("gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "o3-mini", "o1-mini"),
         "openrouter" to listOf("openrouter/auto"),
         "groq" to listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768", "gemma2-9b-it"),
+        "ollama" to listOf("llama3.2", "llama3.1", "qwen2.5", "mistral", "gemma3", "llava"),
+        "lmstudio" to listOf("local-model"),
+        "llamacpp" to listOf("local-model"),
     )
 
     /**
@@ -50,5 +65,37 @@ object Providers {
         }
         url = url.trimEnd('/')
         return if (url.endsWith("/models")) url else "$url/models"
+    }
+
+    /**
+     * A local/LAN endpoint: loopback, private IPv4 (RFC 1918 / link-local), `.local` mDNS, or the
+     * desktop-preset local ports. Privacy/offline mode only allows these.
+     */
+    fun isLocalUrl(apiUrl: String): Boolean {
+        val host = hostOf(apiUrl) ?: return false
+        if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0") return true
+        if (host.endsWith(".local")) return true
+        if (privateIpv4(host)) return true
+        // IPv6 link-local (fe80::/10) and unique-local (fc00::/7).
+        if (host.contains(":") &&
+            (host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd"))) return true
+        return false
+    }
+
+    fun isLocal(providerId: String, apiUrl: String): Boolean =
+        byId(providerId)?.local == true || isLocalUrl(apiUrl)
+
+    private fun hostOf(url: String): String? = runCatching {
+        URI(url.trim()).host?.lowercase()?.trim('[', ']')
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    private fun privateIpv4(host: String): Boolean {
+        val parts = host.split(".")
+        if (parts.size != 4) return false
+        val octets = parts.map { it.toIntOrNull() ?: return false }
+        if (octets.any { it !in 0..255 }) return false
+        val (a, b) = octets
+        return a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168) ||
+            (a == 169 && b == 254) || (a == 127)
     }
 }

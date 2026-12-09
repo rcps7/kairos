@@ -33,10 +33,11 @@ class LlmClient(
         apiUrl: String, apiKey: String, model: String, messages: List<ChatMessage>,
         temperature: Double = 0.7,
         onDelta: ((String) -> Unit)? = null,
+        requireKey: Boolean = true,
     ): ChatResult = gate.withLock {
         withContext(Dispatchers.IO) {
             if (apiUrl.isBlank()) throw LlmException("Provider API URL is not set.")
-            if (apiKey.isBlank()) throw LlmException("API key missing for this provider.")
+            if (apiKey.isBlank() && requireKey) throw LlmException("API key missing for this provider.")
             val stream = onDelta != null
             val body = buildJsonObject {
                 put("model", model)
@@ -46,10 +47,10 @@ class LlmClient(
                     messages.forEach { m -> addJsonObject { put("role", m.role); put("content", m.content) } }
                 }
             }.toString()
-            val req = Request.Builder().url(apiUrl)
-                .header("Authorization", "Bearer $apiKey")
+            val request = Request.Builder().url(apiUrl)
                 .post(body.toRequestBody("application/json".toMediaType()))
-                .build()
+            if (apiKey.isNotBlank()) request.header("Authorization", "Bearer $apiKey")
+            val req = request.build()
             http.newCall(req).execute().use { r ->
                 if (r.code >= 400) throw LlmException("LLM ${r.code}: ${r.body?.string()?.take(200)}")
                 val src = r.body ?: throw LlmException("Empty response")
@@ -73,15 +74,38 @@ class LlmClient(
         }
     }
 
-    suspend fun listModels(apiUrl: String, apiKey: String): List<String> = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) throw LlmException("API key missing for this provider.")
-        val req = Request.Builder().url(Providers.modelsUrl(apiUrl))
-            .header("Authorization", "Bearer $apiKey").get().build()
-        http.newCall(req).execute().use { r ->
+    suspend fun listModels(apiUrl: String, apiKey: String, requireKey: Boolean = true): List<String> = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank() && requireKey) throw LlmException("API key missing for this provider.")
+        val request = Request.Builder().url(Providers.modelsUrl(apiUrl)).get()
+        if (apiKey.isNotBlank()) request.header("Authorization", "Bearer $apiKey")
+        http.newCall(request.build()).execute().use { r ->
             val text = r.body?.string().orEmpty()
             if (r.code >= 400) throw LlmException("models ${r.code}: ${text.take(200)}")
             parseModels(text)
         }
+    }
+
+    /**
+     * Measures how long the provider's /models endpoint takes. Returns null when unreachable.
+     * Runs on its own short-timeout client so a dead LAN host cannot stall the UI.
+     */
+    suspend fun latency(apiUrl: String, apiKey: String, requireKey: Boolean = true,
+                        timeoutMs: Long = 6000): Long? = withContext(Dispatchers.IO) {
+        if (apiUrl.isBlank() || (apiKey.isBlank() && requireKey)) return@withContext null
+        val client = OkHttpClient.Builder()
+            .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .build()
+        val request = Request.Builder().url(Providers.modelsUrl(apiUrl)).get()
+        if (apiKey.isNotBlank()) request.header("Authorization", "Bearer $apiKey")
+        val started = System.nanoTime()
+        runCatching {
+            client.newCall(request.build()).execute().use { r ->
+                r.body?.string()
+                if (r.code >= 400) error("HTTP ${r.code}")
+            }
+        }.map { (System.nanoTime() - started) / 1_000_000 }.getOrNull()
     }
 
     fun parseCompletion(text: String): ChatResult {

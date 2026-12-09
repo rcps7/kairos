@@ -2,6 +2,16 @@
 
 ## Unreleased (next Android release)
 
+- Local/LAN providers: Ollama, LM Studio and llama.cpp presets. Local endpoints do not need an
+  API key, and their URL/model are editable for a PC on the LAN.
+- Privacy mode keeps every prompt on local/LAN endpoints; offline mode additionally disables web
+  search, page learning/scraping and media download.
+- Routing order: as configured, local-first, or fastest (measured `/models` latency probe with a
+  short timeout). The active route and last answered provider/model appear in Routing and
+  Operations.
+- Fallback chain: the active provider is tried first, then each fallback in order, skipping
+  providers whose daily token budget is exhausted. A provider that fails after streaming has
+  already emitted text is not retried, so output never duplicates.
 - Automations: durable workflows with manual, daily (HH:MM) or interval triggers. Steps run
   through the FIFO queue as an Execute-mode plan (verification and replanning apply).
 - Optional approval gate: a workflow can record the run as `awaiting_approval`, post a local
