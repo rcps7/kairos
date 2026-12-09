@@ -68,6 +68,17 @@ class KairosApp : Application() {
     lateinit var skills: SkillManager
     lateinit var backend: ChatBackend
     lateinit var git: GitTool
+
+    /** Daily token rollups and budgets. Written atomically; safe to read from the UI thread. */
+    val usage by lazy { org.kairos.agent.data.UsageStore(java.io.File(filesDir, "usage.json")) }
+
+    /** Set when a budget crosses its warning threshold; the Chat screen shows it once. */
+    @Volatile
+    var budgetNotice: String? = null
+
+    /** Rough token estimate for providers that do not report `usage` (streaming responses). */
+    private fun estimateTokens(text: String): Int = (text.length + 3) / 4
+
     val speaker by lazy { org.kairos.agent.voice.Speaker(this) }
     /** yt-dlp/ffmpeg are unpacked on first use (a few seconds), not at app start. */
     val media by lazy {
@@ -207,6 +218,7 @@ class KairosApp : Application() {
 
         override fun remember(content: String) = store.remember(content)
         override fun recall(query: String, limit: Int) = store.recall(query, limit).map { it.content }
+        override fun sources(query: String, limit: Int) = store.sources(query, limit)
     }
 
     /**
@@ -274,8 +286,28 @@ class KairosApp : Application() {
         ).also { it.activeId = settings.activeCharacter }
         backend = ChatBackend { messages, onDelta ->
             val pid = settings.activeProvider
-            llm.chat(settings.apiUrl(pid), secrets.get(SecureStore.apiKeyName(pid)).orEmpty(),
-                settings.model(pid), messages, onDelta = onDelta).text
+            val model = settings.model(pid)
+            val warnAt = settings.usageWarnPercent
+            val before = usage.evaluate(pid, model, warnAt)
+            if (before.state == org.kairos.agent.data.BudgetState.BLOCKED) {
+                throw org.kairos.agent.llm.LlmException(
+                    "Daily token budget reached for ${before.provider}/${before.model}: " +
+                        "${before.used} of ${before.limit} used today. Raise the budget in " +
+                        "Sessions → Usage & budgets, or try again tomorrow.")
+            }
+            val res = llm.chat(settings.apiUrl(pid), secrets.get(SecureStore.apiKeyName(pid)).orEmpty(),
+                model, messages, onDelta = onDelta)
+            // Streaming responses usually omit usage; estimate from characters so budgets still apply.
+            val usageCount = res.usage ?: org.kairos.agent.llm.Usage(
+                estimateTokens(messages.joinToString("\n") { it.content }), estimateTokens(res.text))
+            usage.record(pid, model, usageCount.promptTokens, usageCount.completionTokens)
+            val after = usage.evaluate(pid, model, warnAt)
+            if (after.state == org.kairos.agent.data.BudgetState.WARN &&
+                usage.markWarned(pid, model)) {
+                budgetNotice = "Budget warning: ${after.provider}/${after.model} used " +
+                    "${after.used} of ${after.limit} tokens today (${after.percent}%)."
+            }
+            res.text
         }
         val skillHost = object : SkillHost {
             private fun need(cap: String) { if (!characters.can(cap)) throw SecurityException("not permitted: $cap") }

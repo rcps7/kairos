@@ -35,7 +35,11 @@ import org.kairos.agent.data.ChatSessionEntity
 import org.kairos.agent.data.SecureStore
 import org.kairos.agent.llm.Providers
 
-data class UiMsg(val role: String, val text: String)
+data class UiMsg(
+    val role: String,
+    val text: String,
+    val citations: List<org.kairos.agent.agent.Citation> = emptyList(),
+)
 
 class MainViewModel(app: android.app.Application) : AndroidViewModel(app) {
     private val k = app as KairosApp
@@ -138,11 +142,15 @@ class MainViewModel(app: android.app.Application) : AndroidViewModel(app) {
         val idx = messages.size
         messages.add(UiMsg("assistant", ""))
         busy = true
+        k.budgetNotice = null
+        // Filled by the local turn and attached to the assistant bubble when it finishes.
+        val turnCitations = mutableListOf<org.kairos.agent.agent.Citation>()
         k.jobs.submit(org.kairos.agent.jobs.Job(label = if (usePc) "pc-chat" else "chat",
             onProgress = { _, p -> if (epoch == chatEpoch) main.post { status = p } },
             onDone = { _, r -> main.post {
                 if (epoch == chatEpoch) {
-                    messages[idx] = UiMsg("assistant", r as String)
+                    messages[idx] = UiMsg("assistant", r as String, turnCitations.toList())
+                    k.budgetNotice?.let { status = it; k.budgetNotice = null }
                     if (k.settings.speakReplies) k.speaker.speak(r)
                     refreshSessions()
                 }
@@ -181,13 +189,15 @@ class MainViewModel(app: android.app.Application) : AndroidViewModel(app) {
                     answer
                 }
             } else {
-                k.agent.run(prompt, m, progress) { d ->
+                val result = k.agent.run(prompt, m, progress) { d ->
                     // Deltas arrive on a worker thread; apply them on the main thread in order.
                     if (epoch == chatEpoch) main.post {
                         if (epoch == chatEpoch && idx in messages.indices)
                             messages[idx] = messages[idx].copy(text = messages[idx].text + d)
                     }
-                }.text
+                }
+                turnCitations += result.citations
+                result.text
             }
         })
     }
@@ -404,6 +414,7 @@ private fun SessionBar(vm: MainViewModel, app: KairosApp) {
     var menu by remember { mutableStateOf(false) }
     var confirmForget by remember { mutableStateOf(false) }
     var showBudget by remember { mutableStateOf(false) }
+    var showUsage by remember { mutableStateOf(false) }
     var maxMessages by remember(showBudget) { mutableStateOf(app.settings.contextMaxMessages.toString()) }
     var maxChars by remember(showBudget) { mutableStateOf(app.settings.contextMaxChars.toString()) }
     var keepRecent by remember(showBudget) { mutableStateOf(app.settings.contextKeepRecent.toString()) }
@@ -445,6 +456,11 @@ private fun SessionBar(vm: MainViewModel, app: KairosApp) {
                     text = { Text("Context budget…") },
                     onClick = { menu = false; showBudget = true },
                     modifier = Modifier.testTag("context_budget"),
+                )
+                DropdownMenuItem(
+                    text = { Text("Usage & budgets…") },
+                    onClick = { menu = false; showUsage = true },
+                    modifier = Modifier.testTag("usage_budgets"),
                 )
             }
         }
@@ -495,6 +511,81 @@ private fun SessionBar(vm: MainViewModel, app: KairosApp) {
                 }, modifier = Modifier.testTag("context_save")) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showBudget = false }) { Text("Cancel") } },
+        )
+    }
+    if (showUsage) {
+        val pid = app.settings.activeProvider
+        val model = app.settings.model(pid)
+        var warnText by remember(showUsage) { mutableStateOf(app.settings.usageWarnPercent.toString()) }
+        var wildcard by remember(showUsage) { mutableStateOf(false) }
+        var ruleRows by remember(showUsage) { mutableStateOf(app.usage.budgets()) }
+        var limitText by remember(showUsage) {
+            mutableStateOf(app.usage.budgetFor(pid, model)?.dailyTokens?.toString().orEmpty())
+        }
+        val total = app.usage.totalTokens()
+        val buckets = app.usage.buckets()
+        val limitValid = limitText.isEmpty() || (limitText.toIntOrNull() ?: -1) > 0
+        val warnValid = (warnText.toIntOrNull() ?: 0) in 10..99
+        AlertDialog(
+            onDismissRequest = { showUsage = false },
+            title = { Text("Usage & budgets") },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("Today: $total tokens across ${buckets.size} provider/model bucket(s).",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (ruleRows.isEmpty()) {
+                        Text("No daily budget set; calls are unlimited.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    ruleRows.forEach { rule ->
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text("${rule.provider}/${rule.model} · ${rule.dailyTokens} tokens/day",
+                                Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            TextButton(
+                                onClick = {
+                                    app.usage.removeBudget(rule.provider, rule.model)
+                                    ruleRows = app.usage.budgets()
+                                },
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                            ) { Text("Remove") }
+                        }
+                    }
+                    buckets.forEach { b ->
+                        Text("${b.provider}/${b.model}: ${b.total} tokens · ${b.calls} call(s)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text("Daily budget for $pid", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = !wildcard, onClick = { wildcard = false },
+                            label = { Text("This model") })
+                        FilterChip(selected = wildcard, onClick = { wildcard = true },
+                            label = { Text("All models") })
+                    }
+                    OutlinedTextField(limitText, { limitText = it.filter(Char::isDigit) },
+                        label = { Text("Tokens per day (empty = no limit)") }, singleLine = true,
+                        modifier = Modifier.testTag("usage_limit"))
+                    OutlinedTextField(warnText, { warnText = it.filter(Char::isDigit) },
+                        label = { Text("Warn at % of budget") }, singleLine = true,
+                        modifier = Modifier.testTag("usage_warn"))
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = limitValid && warnValid, onClick = {
+                    app.settings.usageWarnPercent = warnText.toInt()
+                    limitText.toIntOrNull()?.let {
+                        app.usage.setBudget(pid, if (wildcard) "*" else model, it)
+                    }
+                    ruleRows = app.usage.budgets()
+                    showUsage = false
+                }, modifier = Modifier.testTag("usage_save")) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showUsage = false }) { Text("Close") } },
         )
     }
 }
@@ -671,6 +762,7 @@ fun ChatScreen(vm: MainViewModel) {
 private fun MessageBubble(m: UiMsg) {
     val mine = m.role == "user"
     val isError = m.role == "error"
+    var open by remember { mutableStateOf<org.kairos.agent.agent.Citation?>(null) }
     Column(
         Modifier.fillMaxWidth().padding(vertical = 3.dp),
         horizontalAlignment = if (mine) androidx.compose.ui.Alignment.End
@@ -709,6 +801,43 @@ private fun MessageBubble(m: UiMsg) {
                 )
             }
         }
+        if (m.citations.isNotEmpty()) {
+            Text(
+                "Sources",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp, top = 4.dp),
+            )
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).testTag("citations"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                m.citations.forEach { c ->
+                    AssistChip(
+                        onClick = { open = c },
+                        label = {
+                            Text("${c.id} · ${c.title.take(30)}", maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        },
+                    )
+                }
+            }
+        }
+    }
+    open?.let { c ->
+        AlertDialog(
+            onDismissRequest = { open = null },
+            title = { Text("${c.id} · ${c.kind}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(c.title, style = MaterialTheme.typography.titleSmall)
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(c.snippet, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { open = null }) { Text("Close") } },
+        )
     }
 }
 

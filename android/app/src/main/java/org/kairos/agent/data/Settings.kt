@@ -54,6 +54,11 @@ class Settings(context: Context) {
         get() = p.getInt("context_keep_recent", 20)
         set(v) = p.edit().putInt("context_keep_recent", v.coerceIn(4, 80)).apply()
 
+    /** Warning threshold for a daily token budget; the hard stop is 100%. */
+    var usageWarnPercent: Int
+        get() = p.getInt("usage_warn_percent", 80)
+        set(v) = p.edit().putInt("usage_warn_percent", v.coerceIn(10, 99)).apply()
+
     /** "local" runs the on-device engine; "pc" delegates the turn to the paired desktop. */
     var chatTarget: String
         get() = p.getString("chat_target", "local")!!

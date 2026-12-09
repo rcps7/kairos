@@ -70,7 +70,8 @@ fun formatPlan(steps: List<String>): String =
 fun formatPlanStatus(p: Plan): String =
     (listOf("${p.goal} [${p.status}]") + p.steps.map { "  ${it.idx}. [${it.status}] ${it.title}" }).joinToString("\n")
 
-data class AgentResult(val mode: String, val text: String, val planId: String? = null, val steps: List<String> = emptyList())
+data class AgentResult(val mode: String, val text: String, val planId: String? = null, val steps: List<String> = emptyList(),
+                       val citations: List<Citation> = emptyList())
 
 /** Plan / Execute modes on top of the chat engine (desktop run_agent). */
 class Agent(
@@ -96,7 +97,10 @@ class Agent(
 
     suspend fun run(prompt: String, mode: String, progress: ((String) -> Unit)? = null, onDelta: ((String) -> Unit)? = null): AgentResult {
         val m = mode.lowercase().takeIf { it in setOf("chat", "plan", "execute") } ?: "chat"
-        if (m == "chat") return AgentResult("chat", engine.chat(prompt, onDelta))
+        if (m == "chat") {
+            val turn = engine.chatTurn(prompt, onDelta)
+            return AgentResult("chat", turn.text, citations = turn.citations)
+        }
 
         // Plan/Execute turns are part of the conversation too, so persist both sides just like
         // Engine.chat does. Otherwise the turn vanishes from Chat after a restart while its plan

@@ -1,5 +1,17 @@
 # KAIROS for Android — Changelog
 
+## Unreleased (next Android release)
+
+- Usage rollups: every completion records prompt/completion tokens per provider, model and day
+  (estimated from characters when a streaming server omits `usage`). Operations shows today's
+  totals and budget state.
+- Per-provider/model daily token budgets with a configurable warning threshold and a hard stop,
+  under **Sessions → Usage & budgets**. A wildcard rule covers all models of a provider; an exact
+  model rule wins. Counters roll over at local midnight and are retained for 90 days.
+- RAG citations: relevant retained memories and knowledge-library documents are numbered `[S1]`…
+  in the system prompt as untrusted context and shown as source chips under the reply; tapping a
+  chip shows the snippet.
+
 ## 0.23.0-android.2 (versionCode 7)
 
 - PC remote closes the plan and media gaps. The desktop `plans` op returns rows without steps, so

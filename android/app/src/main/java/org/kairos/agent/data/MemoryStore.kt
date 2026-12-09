@@ -75,6 +75,31 @@ class MemoryStore(context: Context, name: String? = "kairos.db") :
             .take(limit).map { it.first }
     }
 
+    /**
+     * RAG sources: retained memories and knowledge-library documents, numbered [S1]... so the
+     * model can cite them and the chat can show where an answer came from.
+     */
+    fun sources(query: String, limit: Int): List<org.kairos.agent.agent.Citation> {
+        if (query.isBlank() || limit <= 0) return emptyList()
+        val out = mutableListOf<org.kairos.agent.agent.Citation>()
+        recall(query, maxOf(1, limit / 2)).forEach { m ->
+            out += org.kairos.agent.agent.Citation(
+                id = "S${out.size + 1}", kind = "memory",
+                title = "Memory #${m.id}", snippet = m.content.take(280),
+            )
+        }
+        if (out.size < limit) {
+            searchDocuments(query, limit - out.size).forEach { d ->
+                out += org.kairos.agent.agent.Citation(
+                    id = "S${out.size + 1}", kind = "library",
+                    title = d.title.ifBlank { d.url }.ifBlank { "Document" },
+                    snippet = d.summary.ifBlank { d.title }.take(280),
+                )
+            }
+        }
+        return out.take(limit)
+    }
+
     fun allMemories(): List<Memory> =
         readableDatabase.rawQuery("SELECT id, content, ts FROM memories ORDER BY id DESC", null)
             .use { c -> buildList { while (c.moveToNext()) add(Memory(c.getLong(0), c.getString(1), c.getLong(2))) } }

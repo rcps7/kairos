@@ -176,6 +176,18 @@ property of the **remote protocol**, not of matching UI version numbers:
   **Sessions → Context budget…** (message count, character count, recent-message count).
 - Telegram keeps a separate session from the phone Chat screen.
 
+## Usage, budgets and sources
+
+- **Sessions → Usage & budgets…** records daily token usage per provider/model and sets a daily
+  limit for the active provider, for every model (wildcard) or for one model. At the warning
+  percentage (default 80%) Chat reports it once for the day; at 100% further calls stop until
+  tomorrow or the limit is raised. Counters roll over at local midnight and are kept 90 days.
+- Streaming providers that do not return a `usage` block are estimated at about four characters
+  per token, so budgets still apply. **More → Operations** shows today's totals and budget state.
+- Each chat turn retrieves relevant retained memories and knowledge-library documents, passes them
+  to the model as numbered, untrusted `[S1]…` context, and shows them as source chips under the
+  reply. Tap a chip to read the snippet.
+
 ## Operations and health
 
 - **More → Operations** shows the live local queue, durable job records, durable plans with step

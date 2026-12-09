@@ -51,6 +51,9 @@ fun OperationsScreen(app: KairosApp) {
     var storageBytes by remember { mutableStateOf(0L) }
     var sessionCount by remember { mutableStateOf(0) }
     var plans by remember { mutableStateOf(emptyList<org.kairos.agent.agent.Plan>()) }
+    var usageBuckets by remember { mutableStateOf(emptyList<org.kairos.agent.data.UsageBucket>()) }
+    var usageBudgets by remember { mutableStateOf(emptyList<org.kairos.agent.data.BudgetRule>()) }
+    var usageTotal by remember { mutableStateOf(0L) }
     var refreshing by remember { mutableStateOf(false) }
     var confirmKill by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -72,6 +75,9 @@ fun OperationsScreen(app: KairosApp) {
                 storageBytes = data.third
                 sessionCount = withContext(Dispatchers.IO) { app.sessions.chatSessions().size }
                 plans = withContext(Dispatchers.IO) { app.store.list(20) }
+                usageBuckets = app.usage.buckets()
+                usageBudgets = app.usage.budgets()
+                usageTotal = app.usage.totalTokens()
             }.onFailure { status = "Health refresh failed: ${it.message}" }
             refreshing = false
         }
@@ -111,6 +117,55 @@ fun OperationsScreen(app: KairosApp) {
                 HealthRow("Telegram", org.kairos.agent.telegram.TelegramService.status)
                 HealthRow("Last health check", formatTime(app.settings.lastHealthCheck))
                 HealthRow("Recorded errors", "${errors.size} shown")
+            }
+        }
+        item {
+            SectionCard(
+                title = "Usage today",
+                subtitle = "$usageTotal tokens · ${usageBuckets.size} provider/model bucket(s)",
+            ) {
+                if (usageBuckets.isEmpty()) {
+                    Text("No completions recorded today.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                usageBuckets.forEach { b ->
+                    val d = app.usage.evaluate(b.provider, b.model, app.settings.usageWarnPercent)
+                    Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text("${b.provider}/${b.model}", Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text("${b.total} tok", style = MaterialTheme.typography.labelSmall)
+                        }
+                        Text("${b.calls} call(s) · prompt ${b.promptTokens} · reply ${b.completionTokens}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (d.state != org.kairos.agent.data.BudgetState.UNLIMITED && d.limit > 0) {
+                            LinearProgressIndicator(
+                                progress = { (d.used.toFloat() / d.limit).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(3.dp),
+                            )
+                            Text(
+                                "Budget ${d.used}/${d.limit} · ${d.state.name.lowercase()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when (d.state) {
+                                    org.kairos.agent.data.BudgetState.BLOCKED -> MaterialTheme.colorScheme.error
+                                    org.kairos.agent.data.BudgetState.WARN -> MaterialTheme.colorScheme.tertiary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
+                }
+                if (usageBudgets.isNotEmpty()) {
+                    Text("Configured budgets", style = MaterialTheme.typography.labelMedium)
+                    usageBudgets.forEach { r ->
+                        Text("${r.provider}/${r.model}: ${r.dailyTokens} tokens/day",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
         item {
