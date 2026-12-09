@@ -141,7 +141,7 @@ property of the **remote protocol**, not of matching UI version numbers:
 - `RemoteTest` includes an optional real v2 interop test:
   `KAIROS_DESKTOP_V2_REPO=/path/to/desktop KAIROS_PYTHON=python gradle testFullDebugUnitTest --tests org.kairos.agent.RemoteTest`.
 - The Android `versionName` uses the desktop base it was branched from
-  (`0.23.0-android.1`), so the two version strings are expected to differ.
+  (`0.23.0-android.2`), so the two version strings are expected to differ.
 - The pairing link, HKDF key derivation, AES-256-GCM envelope and test vector are
   shared with the desktop tests. The desktop may be newer or older than the app as
   long as the protocol handshake remains compatible.
