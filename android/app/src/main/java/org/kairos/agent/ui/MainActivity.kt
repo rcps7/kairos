@@ -53,6 +53,11 @@ class MainViewModel(app: android.app.Application) : AndroidViewModel(app) {
     var sessionReady by mutableStateOf(false); private set
     /** A validated kairos://pair link opened from another app, waiting for the PC screen. */
     var pendingPairLink by mutableStateOf<String?>(null); private set
+    /** A tab requested by a notification (e.g. Automations), consumed once by the root UI. */
+    var pendingTab by mutableStateOf(-1); private set
+
+    fun openTabFromIntent(tab: Int) { if (tab >= 0) pendingTab = tab }
+    fun consumeTab() { pendingTab = -1 }
 
     private var _mode by mutableStateOf(k.settings.agentMode)
     var mode: String
@@ -261,12 +266,16 @@ class MainActivity : ComponentActivity() {
         val app = application as KairosApp
         setContent { KairosTheme { KairosRoot(vm, app) } }
         vm.acceptPairLink(intent?.data?.toString())
+        vm.openTabFromIntent(intent?.getIntExtra(
+            org.kairos.agent.workflows.WorkflowNotifications.EXTRA_TAB, -1) ?: -1)
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         vm.acceptPairLink(intent.data?.toString())
+        vm.openTabFromIntent(intent.getIntExtra(
+            org.kairos.agent.workflows.WorkflowNotifications.EXTRA_TAB, -1))
     }
 }
 
@@ -284,14 +293,22 @@ fun KairosRoot(vm: MainViewModel, app: KairosApp) {
     )
     val primaryTags = listOf("Chat", "Provider", "Characters", "Library", "Plans")
     val secondary = listOf(6 to "Connect", 7 to "Skills", 8 to "Git", 9 to "Media", 10 to "PC",
-        11 to "Browser", 12 to "Serial", 14 to "Operations", 3 to "Memory", 13 to "Update")
+        11 to "Browser", 12 to "Serial", 15 to "Automations", 14 to "Operations", 3 to "Memory",
+        13 to "Update")
     val secondaryLabel = mapOf("Memory" to "Memory", "Connect" to "Email & Telegram",
         "Skills" to "Skills", "Git" to "Git", "Media" to "Media & Voice",
         "PC" to "PC remote", "Browser" to "Browser agent", "Serial" to "USB serial",
-        "Update" to "App update", "Operations" to "Operations")
+        "Update" to "App update", "Operations" to "Operations", "Automations" to "Automations")
     var confirmClear by remember { mutableStateOf(false) }
     LaunchedEffect(vm.pendingPairLink) {
         if (vm.pendingPairLink != null) tab = 10
+    }
+    LaunchedEffect(vm.pendingTab) {
+        val requested = vm.pendingTab
+        if (requested >= 0) {
+            tab = requested
+            vm.consumeTab()
+        }
     }
     Scaffold(
         topBar = {
@@ -328,7 +345,7 @@ fun KairosRoot(vm: MainViewModel, app: KairosApp) {
                                 "Skills" to "\u2699", "Git" to "\uD83C\uDF33", "Media" to "\u25B6",
                                 "PC" to "\uD83D\uDCBB", "Browser" to "\uD83C\uDF10",
                                 "Serial" to "\uD83D\uDD0C", "Update" to "\u21BB",
-                                "Operations" to "\u25A3")
+                                "Operations" to "\u25A3", "Automations" to "\u23F0")
                             secondary.forEach { (i, t) ->
                                 DropdownMenuItem(
                                     text = { Text(secondaryLabel[t] ?: t) },
@@ -390,6 +407,8 @@ fun KairosRoot(vm: MainViewModel, app: KairosApp) {
                     11 -> BrowserScreen(app)
                     12 -> SerialScreen(app)
                     13 -> UpdateScreen()
+                    14 -> OperationsScreen(app)
+                    15 -> AutomationsScreen(app)
                     else -> OperationsScreen(app)
                 }
             }

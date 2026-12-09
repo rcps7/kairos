@@ -80,6 +80,17 @@ class KairosApp : Application() {
         org.kairos.agent.agent.GoldenReportStore(java.io.File(filesDir, "golden.json"))
     }
 
+    /** Durable workflows: schedules, approvals and run history. */
+    val workflows by lazy {
+        org.kairos.agent.data.WorkflowStore(java.io.File(filesDir, "workflows.json"))
+    }
+    /** Last daily briefing (and today's calendar events it used). */
+    val briefings by lazy {
+        org.kairos.agent.data.BriefingStore(java.io.File(filesDir, "briefing.json"))
+    }
+    lateinit var workflowRunner: org.kairos.agent.workflows.WorkflowRunner
+    lateinit var briefingService: org.kairos.agent.workflows.BriefingService
+
     /** Set when a budget crosses its warning threshold; the Chat screen shows it once. */
     @Volatile
     var budgetNotice: String? = null
@@ -350,6 +361,8 @@ class KairosApp : Application() {
         agent = Agent(engine, backend, store, chatMemory,
             verifySteps = { settings.verifyPlanSteps },
             maxReplans = { settings.maxReplans })
+        workflowRunner = org.kairos.agent.workflows.WorkflowRunner(this)
+        briefingService = org.kairos.agent.workflows.BriefingService(this)
         KairosJobService.observe(this, jobs)
         botHost = AppBotHost(this)
         if (settings.telegramEnabled) runCatching { TelegramService.start(this) }
@@ -362,6 +375,11 @@ class KairosApp : Application() {
                 "kairos-health",
                 ExistingPeriodicWorkPolicy.KEEP,
                 PeriodicWorkRequestBuilder<KairosHealthWorker>(15, java.util.concurrent.TimeUnit.MINUTES).build(),
+            )
+            WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+                "kairos-workflows",
+                ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<KairosWorkflowWorker>(15, java.util.concurrent.TimeUnit.MINUTES).build(),
             )
         }
     }

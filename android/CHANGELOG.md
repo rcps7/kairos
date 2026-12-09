@@ -2,6 +2,17 @@
 
 ## Unreleased (next Android release)
 
+- Automations: durable workflows with manual, daily (HH:MM) or interval triggers. Steps run
+  through the FIFO queue as an Execute-mode plan (verification and replanning apply).
+- Optional approval gate: a workflow can record the run as `awaiting_approval`, post a local
+  notification, and wait for **Approve** or **Deny** in Automations.
+- Run history keeps status, trigger, duration, error and a bounded output excerpt (200 runs).
+- A 15-minute WorkManager check runs due workflows and the daily briefing (Android schedules it
+  inexactly, so times can drift by a few minutes).
+- Daily briefing: today's calendar events (optional `READ_CALENDAR`), open plans, pending
+  approvals and token usage are composed deterministically; the active model may rewrite it.
+  The result is stored locally and delivered as a notification.
+- New **Automations** screen; notification taps open it directly.
 - Execute mode verifies each step with the model. A failed step is marked `error`, the reason is
   recorded, and one corrective step is appended while replans remain (**Plans → Settings**,
   0–5, default 1). Unavailable or non-JSON verification fails open instead of blocking the plan.

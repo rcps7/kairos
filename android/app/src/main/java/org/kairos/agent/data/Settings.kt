@@ -67,6 +67,21 @@ class Settings(context: Context) {
         get() = p.getInt("max_replans", 1)
         set(v) = p.edit().putInt("max_replans", v.coerceIn(0, 5)).apply()
 
+    /** Daily briefing and workflow notifications (local only, never a cloud relay). */
+    var briefingEnabled: Boolean
+        get() = p.getBoolean("briefing_enabled", false)
+        set(v) = p.edit().putBoolean("briefing_enabled", v).apply()
+    var briefingTime: String
+        get() = p.getString("briefing_time", "08:00") ?: "08:00"
+        set(v) = p.edit().putString("briefing_time",
+            org.kairos.agent.data.WorkflowStore.normalizeTime(v) ?: "08:00").apply()
+    var lastBriefing: Long
+        get() = p.getLong("last_briefing", 0L)
+        set(v) = p.edit().putLong("last_briefing", v).apply()
+    var workflowNotifications: Boolean
+        get() = p.getBoolean("workflow_notifications", true)
+        set(v) = p.edit().putBoolean("workflow_notifications", v).apply()
+
     /** "local" runs the on-device engine; "pc" delegates the turn to the paired desktop. */
     var chatTarget: String
         get() = p.getString("chat_target", "local")!!

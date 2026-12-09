@@ -200,6 +200,23 @@ property of the **remote protocol**, not of matching UI version numbers:
   JSON, capability gating, RAG markers, budget hard stop, PC transfer guard and the plan store. The
   last report is kept locally and shown with PASS/FAIL per check.
 
+## Automations, approvals and briefing
+
+- **More → Automations** lists workflows, pending approvals and run history.
+- A workflow is a name plus steps (one per line) and a trigger: **Manual**, **Daily** at HH:MM, or
+  **Interval** every 5–1440 minutes. Steps execute as an Execute-mode plan, so step verification
+  and replanning apply.
+- **Ask before running** gates a workflow: the run is stored as `awaiting_approval` and a local
+  notification asks you to approve or deny it. Approval executes immediately; denial is final.
+- A 15-minute WorkManager check runs due workflows. Android's scheduler is inexact, so a daily
+  08:00 workflow may start a few minutes later if the phone is asleep.
+- The **daily briefing** (enable it and set a time) combines today's calendar events, open plans,
+  approvals and token usage into a short text. The deterministic version is used when the model is
+  unavailable or the budget is exhausted. It is stored in `briefing.json` and posted as a local
+  notification. Calendar access is optional and read with `READ_CALENDAR` only when granted.
+- Notifications are local (no relay). On Android 13+ the app asks for the notification permission
+  when the briefing is enabled; if denied, briefings and approvals remain visible in the app.
+
 ## Operations and health
 
 - **More → Operations** shows the live local queue, durable job records, durable plans with step
