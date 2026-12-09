@@ -60,6 +60,7 @@ object GoldenTasks {
             "budget_guard" to ::checkBudgetGuard,
             "transfer_guard" to ::checkTransferGuard,
             "routing_privacy" to ::checkRouting,
+            "skill_manifest" to ::checkSkillManifest,
             "plan_store" to ::checkPlanStore,
         )
         val results = checks.map { (name, check) ->
@@ -195,6 +196,23 @@ object GoldenTasks {
         }
         require(!org.kairos.agent.llm.Providers.isLocalUrl("https://api.example.com/v1")) {
             "public endpoint classified as local"
+        }
+    }
+
+    private fun checkSkillManifest() {
+        val pair = org.kairos.agent.skills.SkillCrypto.generateKeyPair()
+        val publicB64 = org.kairos.agent.skills.SkillCrypto.publicKeyBase64(pair.public)
+        val keyId = org.kairos.agent.skills.SkillCrypto.keyId(pair.public)
+        val payload = org.kairos.agent.skills.SkillCrypto.canonical(
+            "demo", "check", "1", "test", listOf("ask_llm"), "abc", keyId, publicB64)
+        val sig = org.kairos.agent.skills.SkillCrypto.sign(pair.private, payload)
+        require(org.kairos.agent.skills.SkillCrypto.verify(pair.public, payload, sig)) {
+            "signature did not verify"
+        }
+        val tampered = org.kairos.agent.skills.SkillCrypto.canonical(
+            "demo", "check", "1", "test", listOf("ask_llm"), "abd", keyId, publicB64)
+        require(!org.kairos.agent.skills.SkillCrypto.verify(pair.public, tampered, sig)) {
+            "tampered payload verified"
         }
     }
 }

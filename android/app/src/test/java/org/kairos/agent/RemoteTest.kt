@@ -41,7 +41,8 @@ class RemoteTest {
         val key = RemoteCrypto.deriveKey(secret)
         val jobs = mutableMapOf<String, Int>()
         val features = if (v2) listOf("jobs", "job_progress", "job_cancel", "job_events",
-            "plans", "plan_handoff", "media_transfer") else listOf("jobs", "plans")
+            "plans", "plan_handoff", "media_transfer", "skills", "skill_run")
+        else listOf("jobs", "plans")
         dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 if (request.path == "/v1/hello") {
@@ -119,6 +120,13 @@ class RemoteTest {
                         put("data", java.util.Base64.getEncoder().encodeToString("hello".toByteArray()))
                         put("eof", true)
                     } }
+                    "skills" -> buildJsonObject { put("ok", true); putJsonArray("result") {
+                        addJsonObject { put("name", "pc_skill"); put("description", "runs on the PC") }
+                        add("plain_name")
+                    } }
+                    "skill_run" -> buildJsonObject { put("ok", true); putJsonObject("result") {
+                        put("result", "ran " + args["name"]!!.jsonPrimitive.content)
+                    } }
                     else -> buildJsonObject { put("ok", false); put("error", "unknown op") }
                 }
                 val (rn, rc) = RemoteCrypto.seal(key, result.toString().toByteArray(), RemoteCrypto.respAad(n))
@@ -180,6 +188,12 @@ class RemoteTest {
             val chunk = c.fileChunk("token", 0, 5)
             assertEquals("hello", String(chunk.data))
             assertTrue(chunk.eof)
+
+            val pcSkills = c.skills()
+            assertEquals(listOf("pc_skill", "plain_name"), pcSkills.map { it.name })
+            assertEquals("runs on the PC", pcSkills.first().description)
+            assertEquals("", pcSkills.last().description)
+            assertEquals("ran pc_skill", c.runSkill("pc_skill", mapOf("a" to "b")))
         } finally { s.shutdown() }
     }
 

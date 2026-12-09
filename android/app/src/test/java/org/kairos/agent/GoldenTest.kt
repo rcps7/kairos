@@ -29,7 +29,8 @@ class GoldenTest {
     @Test fun everyCheckIsNamed() {
         val names = GoldenTasks.run(CharacterRegistry(pack)).results.map { it.name }
         assertEquals(names.size, names.distinct().size)
-        listOf("tool_parse", "plan_json", "citation_markers", "budget_guard", "transfer_guard")
+        listOf("tool_parse", "plan_json", "citation_markers", "budget_guard", "transfer_guard",
+            "routing_privacy", "skill_manifest")
             .forEach { assertTrue("missing check $it", it in names) }
     }
 

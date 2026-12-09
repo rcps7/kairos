@@ -122,6 +122,9 @@ data class RemoteMedia(
 )
 data class RemoteChunk(val data: ByteArray, val eof: Boolean)
 
+/** A skill advertised by the paired desktop (`skills` op). */
+data class RemoteSkill(val name: String, val description: String = "")
+
 /** Desktop identity and negotiated capabilities (new fields are optional for old servers). */
 data class RemoteStatus(
     val name: String,
@@ -276,8 +279,52 @@ class RemoteClient(
         )
     }
 
-    fun mediaDownload(url: String, format: String = "mp4"): RemoteMedia {
-        val o = call("media_download", buildJsonObject {
+    /**
+     * Skills exposed by the paired desktop. Accepts a bare list or `{skills:[...]}`, and items as
+     * strings or `{name, description}` objects. Desktop 0.23.0 does not implement this op yet, so
+     * callers should feature-gate on the hello `features` list.
+     */
+    fun skills(): List<RemoteSkill> {
+        val el = call("skills")
+        val items = when (el) {
+            is JsonArray -> el
+            is JsonObject -> el["skills"] as? JsonArray ?: JsonArray(emptyList())
+            else -> JsonArray(emptyList())
+        }
+        return items.mapNotNull { item ->
+            when (item) {
+                is JsonPrimitive -> item.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?.let { RemoteSkill(it, "") }
+                is JsonObject -> {
+                    val name = listOf("name", "id", "skill").firstNotNullOfOrNull { k ->
+                        item[k]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    }
+                    name?.let {
+                        RemoteSkill(it, item["description"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    }
+                }
+                else -> null
+            }
+        }
+    }
+
+    /** Runs a skill on the paired desktop and returns its textual result. */
+    fun runSkill(name: String, args: Map<String, String> = emptyMap()): String {
+        require(name.isNotBlank()) { "Skill name is required." }
+        val res = call("skill_run", buildJsonObject {
+            put("name", name)
+            putJsonObject("args") { args.forEach { (k, v) -> put(k, v) } }
+        })
+        return when (res) {
+            is JsonPrimitive -> res.contentOrNull ?: res.toString()
+            is JsonObject -> listOf("result", "output", "text").firstNotNullOfOrNull { k ->
+                res[k]?.jsonPrimitive?.contentOrNull
+            } ?: res.toString()
+            else -> res.toString()
+        }
+    }
+
+    fun mediaDownload(url: String, format: String = "mp4"): RemoteMedia {        val o = call("media_download", buildJsonObject {
             put("url", url)
             put("format", format)
         }).jsonObject

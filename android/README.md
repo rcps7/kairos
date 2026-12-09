@@ -235,6 +235,24 @@ property of the **remote protocol**, not of matching UI version numbers:
 - **Fallback chain:** tried in order after the active provider; token budgets are checked per
   provider, and a provider that already streamed text is not retried.
 
+## Signed skills and trust
+
+- Saving a skill writes `skills/<name>.js` plus `skills/<name>.manifest.json`. The manifest carries
+  the source SHA-256, a publisher key id and public key, and an **ECDSA P-256** signature over a
+  fixed, line-oriented payload. The device key is generated once and stored encrypted in
+  `SecureStore` (Android Keystore); the public key id is its SHA-256.
+- The Skills screen shows a badge per skill: *verified* (trusted publisher), *unsigned* (legacy file
+  without a manifest), *untrusted*, *revoked*, *tampered* or *invalid*. **Review** opens the
+  publisher fingerprint with **Trust publisher**, **Re-sign** (tampered/invalid) and **Revoke key**.
+- Execution is refused for tampered, invalid, untrusted or revoked skills, including when called
+  from the agent's `run_skill` tool. Unsigned legacy skills still run, but are labelled and warned.
+- Revoking a key in **Trusted publisher keys** blocks every skill it signed; **Trust again**
+  restores it explicitly. Trust data lives in `files/trust/skill_keys.json`.
+- **PC skills:** the PC screen can list and run skills on the paired desktop when its hello advertises
+  `skills` and `skill_run`. Desktop 0.23.0 does not implement these ops yet, so the app says so
+  instead of failing. The client accepts list items as strings or `{name, description}` and results
+  as text or `{result}`.
+
 ## Operations and health
 
 - **More → Operations** shows the live local queue, durable job records, durable plans with step

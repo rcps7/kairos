@@ -40,7 +40,11 @@ interface SkillHost {
 
 class SkillError(msg: String) : RuntimeException(msg)
 
-data class SkillInfo(val name: String, val description: String)
+data class SkillInfo(
+    val name: String,
+    val description: String,
+    val trust: SkillTrust = SkillTrust(),
+)
 
 private val SAFE_ID = Regex("^[a-z0-9_]{1,40}$")
 fun safeId(name: String?): Boolean = SAFE_ID.matches((name ?: "").trim())
@@ -153,16 +157,27 @@ class SkillSandbox(private val host: SkillHost, private val timeoutMs: Long = 30
         }
 }
 
-/** Skills on disk (desktop SkillManager). */
-class SkillManager(val dir: File, private val sandbox: SkillSandbox) {
+/** Skills on disk (desktop SkillManager), with optional signed manifests and publisher trust. */
+class SkillManager(
+    val dir: File,
+    private val sandbox: SkillSandbox,
+    private val trust: SkillTrustService? = null,
+) {
+    private val manifests = SkillManifestStore(dir)
+
     init { dir.mkdirs() }
 
     fun listFiles(): List<File> = dir.listFiles { f -> f.isFile && f.name.endsWith(".js") && !f.name.startsWith("_") }
         ?.sortedBy { it.name }.orEmpty()
 
     fun listSkills(): List<SkillInfo> = listFiles().map { f ->
-        val meta = meta(f.readText())
-        SkillInfo(f.nameWithoutExtension, meta["description"].orEmpty())
+        val source = f.readText()
+        val meta = meta(source)
+        SkillInfo(
+            name = f.nameWithoutExtension,
+            description = meta["description"].orEmpty(),
+            trust = trustFor(f.nameWithoutExtension, source),
+        )
     }
 
     fun exists(name: String) = safeId(name) && confinePath(dir, name).isFile
@@ -171,14 +186,39 @@ class SkillManager(val dir: File, private val sandbox: SkillSandbox) {
         confinePath(dir, name).let { if (it.isFile) it.readText() else "" }
     } catch (e: IllegalArgumentException) { "" }
 
-    fun saveSource(name: String, code: String): File = confinePath(dir, name).also { it.writeText(code) }
+    fun saveSource(name: String, code: String): File = confinePath(dir, name).also { f ->
+        f.writeText(code)
+        // Locally authored or edited skills are signed by this device so edits stay verifiable.
+        trust?.signLocal(name, meta(code)["description"].orEmpty(), code)?.let(manifests::write)
+    }
     fun createSkill(name: String, code: String): File = saveSource(name, code)
-    fun deleteSkill(name: String): Boolean = confinePath(dir, name).let { it.isFile && it.delete() }
+
+    fun deleteSkill(name: String): Boolean = confinePath(dir, name).let {
+        if (it.isFile && it.delete()) {
+            manifests.delete(name)
+            true
+        } else false
+    }
+
+    fun readManifest(name: String): SkillManifest? = manifests.read(name)
+
+    /** The trust service, when signed manifests are enabled (the app always enables it). */
+    fun trustService(): SkillTrustService? = trust
+
+    /** Re-evaluates trust for the current source on disk. */
+    fun trustFor(name: String, source: String = readSource(name)): SkillTrust =
+        trust?.verify(name, source, manifests.read(name)) ?: SkillTrust()
+
+    /** True when [trustFor] would refuse execution. */
+    fun isBlocked(name: String): Boolean = !trustFor(name).runnable
 
     suspend fun runSkill(name: String, args: Map<String, String> = emptyMap()): String {
         val f = confinePath(dir, name)
         if (!f.isFile) throw SkillError("Skill '$name' not found.")
-        return sandbox.run(f.readText(), args, f.name)
+        val source = f.readText()
+        val verdict = trustFor(name, source)
+        if (!verdict.runnable) throw SkillError(verdict.detail.ifBlank { "Skill is not trusted." })
+        return sandbox.run(source, args, f.name)
     }
 
     companion object {

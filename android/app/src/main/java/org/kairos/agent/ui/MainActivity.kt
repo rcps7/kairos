@@ -1649,7 +1649,10 @@ fun SkillsScreen(app: KairosApp) {
     var status by remember { mutableStateOf("") }
     var output by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    fun refresh() { list = app.skills.listSkills() }
+    var trustFor by remember { mutableStateOf<org.kairos.agent.skills.SkillInfo?>(null) }
+    var trustLabel by remember(trustFor) { mutableStateOf("") }
+    var keyRows by remember { mutableStateOf(app.skills.trustService()?.keys().orEmpty()) }
+    fun refresh() { list = app.skills.listSkills(); keyRows = app.skills.trustService()?.keys().orEmpty() }
     fun parseArgs() = args.split(Regex("\\s+")).filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
 
     LazyColumn(
@@ -1672,10 +1675,47 @@ fun SkillsScreen(app: KairosApp) {
                         code = app.skills.readSource(sk.name); status = "Loaded ${sk.name}."
                     }, modifier = Modifier.fillMaxWidth().testTag("skill_${sk.name}")) {
                         Column(Modifier.padding(12.dp)) {
-                            Text(sk.name, style = MaterialTheme.typography.titleSmall)
+                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                Text(sk.name, Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleSmall)
+                                val (chipColor, chipText) = when (sk.trust.state) {
+                                    org.kairos.agent.skills.SkillTrustState.VERIFIED ->
+                                        MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                                    org.kairos.agent.skills.SkillTrustState.UNSIGNED ->
+                                        MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+                                    org.kairos.agent.skills.SkillTrustState.UNTRUSTED ->
+                                        MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+                                    else ->
+                                        MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+                                }
+                                Pill(skillTrustLabel(sk.trust), chipColor, chipText)
+                            }
                             if (sk.description.isNotBlank())
                                 Text(sk.description, style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                Text(
+                                    when (sk.trust.state) {
+                                        org.kairos.agent.skills.SkillTrustState.VERIFIED ->
+                                            "Signed by ${sk.trust.label.ifBlank { "a trusted key" }}"
+                                        org.kairos.agent.skills.SkillTrustState.UNSIGNED ->
+                                            "No manifest; legacy skill runs with a warning"
+                                        else -> sk.trust.detail
+                                    },
+                                    Modifier.weight(1f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                                if (sk.trust.state != org.kairos.agent.skills.SkillTrustState.VERIFIED) {
+                                    TextButton(onClick = { trustFor = sk; trustLabel = "" },
+                                        contentPadding = PaddingValues(horizontal = 6.dp),
+                                        modifier = Modifier.testTag("skill_trust_${sk.name}")) {
+                                        Text("Review")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1752,10 +1792,136 @@ fun SkillsScreen(app: KairosApp) {
                     }
                     if (output.isNotEmpty()) SelectionContainerText(output)
                 }
+                SectionCard(title = "Trusted publisher keys (${keyRows.size})",
+                    subtitle = "Revoking a key blocks every skill it signed") {
+                    if (keyRows.isEmpty()) {
+                        Text("No publisher keys yet. Saving a skill signs it with this device's key.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    keyRows.forEach { key ->
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(key.label + if (key.revoked) " · revoked" else "",
+                                    style = MaterialTheme.typography.bodySmall)
+                                Text(fingerprint(key.keyId),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (key.revoked) {
+                                TextButton(onClick = {
+                                    app.skills.trustService()?.restore(key.keyId); refresh()
+                                    status = "Key trusted again."
+                                }, contentPadding = PaddingValues(horizontal = 6.dp),
+                                    modifier = Modifier.testTag("trust_restore_${key.keyId}")) {
+                                    Text("Trust again")
+                                }
+                            } else {
+                                TextButton(onClick = {
+                                    app.skills.trustService()?.revoke(key.keyId); refresh()
+                                    status = "Key ${fingerprint(key.keyId)} revoked."
+                                }, contentPadding = PaddingValues(horizontal = 6.dp),
+                                    modifier = Modifier.testTag("trust_revoke_${key.keyId}")) {
+                                    Text("Revoke")
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
+    trustFor?.let { sk ->
+        val service = app.skills.trustService()
+        val manifest = app.skills.readManifest(sk.name)
+        AlertDialog(
+            onDismissRequest = { trustFor = null },
+            title = { Text("Skill trust: ${sk.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(skillTrustLabel(sk.trust) + " — " + sk.trust.detail,
+                        style = MaterialTheme.typography.bodySmall)
+                    if (sk.trust.keyId.isNotBlank()) {
+                        Text("Publisher key: ${fingerprint(sk.trust.keyId)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    when (sk.trust.state) {
+                        org.kairos.agent.skills.SkillTrustState.UNTRUSTED -> {
+                            Text("Only trust this key if you know where the skill came from. " +
+                                "Trusted publishers can update their skills without another prompt.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            OutlinedTextField(trustLabel, { trustLabel = it.take(60) },
+                                label = { Text("Label (optional)") }, singleLine = true,
+                                modifier = Modifier.testTag("trust_label"))
+                        }
+                        org.kairos.agent.skills.SkillTrustState.TAMPERED,
+                        org.kairos.agent.skills.SkillTrustState.INVALID -> {
+                            Text("The source no longer matches its signature. Re-signing accepts the " +
+                                "current code as written by this device.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        else -> {}
+                    }
+                }
+            },
+            confirmButton = {
+                when (sk.trust.state) {
+                    org.kairos.agent.skills.SkillTrustState.UNTRUSTED -> TextButton(
+                        enabled = manifest != null,
+                        onClick = {
+                            service?.trust(manifest!!, trustLabel); refresh()
+                            status = "Publisher trusted."
+                            trustFor = null
+                        },
+                        modifier = Modifier.testTag("trust_confirm"),
+                    ) { Text("Trust publisher") }
+                    org.kairos.agent.skills.SkillTrustState.TAMPERED,
+                    org.kairos.agent.skills.SkillTrustState.INVALID -> TextButton(
+                        onClick = {
+                            runCatching { app.skills.saveSource(sk.name, app.skills.readSource(sk.name)) }
+                            refresh(); status = "Re-signed ${sk.name} with this device."
+                            trustFor = null
+                        },
+                        modifier = Modifier.testTag("trust_resign"),
+                    ) { Text("Re-sign") }
+                    org.kairos.agent.skills.SkillTrustState.REVOKED -> TextButton(
+                        enabled = sk.trust.keyId.isNotBlank(),
+                        onClick = {
+                            service?.restore(sk.trust.keyId); refresh()
+                            status = "Key trusted again."
+                            trustFor = null
+                        },
+                    ) { Text("Trust again") }
+                    org.kairos.agent.skills.SkillTrustState.VERIFIED -> TextButton(
+                        enabled = sk.trust.keyId.isNotBlank(),
+                        onClick = {
+                            service?.revoke(sk.trust.keyId); refresh()
+                            status = "Key revoked."
+                            trustFor = null
+                        },
+                    ) { Text("Revoke key") }
+                    else -> TextButton(onClick = { trustFor = null }) { Text("Close") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { trustFor = null }) { Text("Close") } },
+        )
+    }
 }
+
+private fun skillTrustLabel(trust: org.kairos.agent.skills.SkillTrust): String = when (trust.state) {
+    org.kairos.agent.skills.SkillTrustState.VERIFIED -> "verified"
+    org.kairos.agent.skills.SkillTrustState.UNSIGNED -> "unsigned"
+    org.kairos.agent.skills.SkillTrustState.UNTRUSTED -> "untrusted"
+    org.kairos.agent.skills.SkillTrustState.REVOKED -> "revoked"
+    org.kairos.agent.skills.SkillTrustState.TAMPERED -> "tampered"
+    org.kairos.agent.skills.SkillTrustState.INVALID -> "invalid"
+}
+
+private fun fingerprint(keyId: String): String =
+    if (keyId.length <= 16) keyId else keyId.chunked(4).take(4).joinToString(":")
 
 @Composable
 private fun SelectionContainerText(text: String) {
@@ -2259,6 +2425,11 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
     var output by remember { mutableStateOf("") }
     var jobs by remember { mutableStateOf<List<org.kairos.agent.remote.RemoteJob>>(emptyList()) }
     var plans by remember { mutableStateOf<List<org.kairos.agent.remote.RemotePlan>>(emptyList()) }
+    var pcSkills by remember { mutableStateOf<List<org.kairos.agent.remote.RemoteSkill>>(emptyList()) }
+    var pcSkillsSupported by remember { mutableStateOf<Boolean?>(null) }
+    var pcSkillArgs by remember { mutableStateOf("") }
+    var pcSkillOutput by remember { mutableStateOf("") }
+    var pcSkillRunning by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var activeJobId by remember { mutableStateOf<String?>(null) }
     var confirmKill by remember { mutableStateOf(false) }
@@ -2421,6 +2592,84 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
                             Text(output, Modifier.padding(10.dp).testTag("pc_output"),
                                 style = MaterialTheme.typography.bodySmall)
                         }
+                    }
+                }
+            }
+        }
+        item {
+            SectionCard(
+                title = "Skills on the PC",
+                subtitle = when (pcSkillsSupported) {
+                    true -> "${pcSkills.size} loaded"
+                    false -> "not exposed by this PC build"
+                    null -> "load to check"
+                },
+            ) {
+                Text("Runs a skill on the paired desktop and returns its result. The PC must " +
+                    "advertise the skills and skill_run capabilities.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(enabled = !busy, onClick = {
+                    io("Checking PC skills…") { c ->
+                        val features = runCatching { c.hello().features }
+                            .getOrDefault(emptySet())
+                        val ok = "skills" in features && "skill_run" in features
+                        scope.launch { pcSkillsSupported = ok }
+                        if (!ok) {
+                            scope.launch {
+                                pcSkills = emptyList()
+                                status = "This PC build does not expose skill operations."
+                            }
+                            return@io
+                        }
+                        val list = c.skills()
+                        scope.launch { pcSkills = list; status = "${list.size} PC skills" }
+                    }
+                }, modifier = Modifier.testTag("pc_skills_load")) { Text("Load PC skills") }
+                if (pcSkills.isNotEmpty()) {
+                    OutlinedTextField(pcSkillArgs, { pcSkillArgs = it },
+                        Modifier.fillMaxWidth().testTag("pc_skill_args"),
+                        label = { Text("Arguments: key=value key2=value2") }, singleLine = true,
+                        shape = MaterialTheme.shapes.small)
+                    pcSkills.forEach { sk ->
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(sk.name, style = MaterialTheme.typography.bodyMedium)
+                                if (sk.description.isNotBlank()) {
+                                    Text(sk.description, style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                }
+                            }
+                            TextButton(
+                                enabled = !busy && pcSkillRunning == null,
+                                onClick = {
+                                    val parsed = pcSkillArgs.split(Regex("\\s+"))
+                                        .filter { '=' in it }
+                                        .associate { it.substringBefore('=') to it.substringAfter('=') }
+                                    pcSkillRunning = sk.name
+                                    io("Running ${sk.name} on the PC…") { c ->
+                                        val out = runCatching { c.runSkill(sk.name, parsed) }
+                                        scope.launch {
+                                            pcSkillRunning = null
+                                            pcSkillOutput = out.getOrElse {
+                                                "PC skill failed: ${it.message}"
+                                            }
+                                            status = if (out.isSuccess) "PC skill finished."
+                                            else "PC skill failed."
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("pc_skill_run_${sk.name}"),
+                            ) { Text(if (pcSkillRunning == sk.name) "Running…" else "Run") }
+                        }
+                    }
+                }
+                if (pcSkillOutput.isNotEmpty()) {
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(pcSkillOutput, Modifier.padding(top = 6.dp).testTag("pc_skill_output"),
+                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }

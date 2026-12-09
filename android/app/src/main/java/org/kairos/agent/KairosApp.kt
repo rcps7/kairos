@@ -411,7 +411,11 @@ class KairosApp : Application() {
         }
         org.kairos.agent.git.AndroidSystemReader.install(java.io.File(filesDir, "git-home"))
         git = GitTool(java.io.File(filesDir, "repos")) { gitConfig() }
-        skills = SkillManager(java.io.File(filesDir, "skills"), SkillSandbox(skillHost))
+        skills = SkillManager(java.io.File(filesDir, "skills"), SkillSandbox(skillHost),
+            org.kairos.agent.skills.SkillTrustService(
+                org.kairos.agent.skills.SkillTrustStore(java.io.File(filesDir, "trust/skill_keys.json")),
+                org.kairos.agent.skills.DeviceSigningKey(secrets),
+            ))
         val browserTool = org.kairos.agent.agent.BrowserTools(
             characters, { browserAgent },
             org.kairos.agent.agent.SerialTools(

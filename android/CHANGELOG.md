@@ -2,6 +2,18 @@
 
 ## Unreleased (next Android release)
 
+- Signed skill manifests: saving a skill on the device writes `<name>.manifest.json` with the
+  source SHA-256, publisher key id and an ECDSA P-256 signature over a canonical payload. The
+  device signing key lives in the Android Keystore (via SecureStore).
+- Publisher trust store with fingerprints: unknown publishers are shown as **untrusted** and must
+  be confirmed before the skill can run. Revoking a key blocks every skill it signed even when the
+  signature is valid; revoked keys can be trusted again explicitly.
+- A skill whose source no longer matches its manifest is **tampered** and refused; re-signing
+  accepts the current code as this device's. Unsigned legacy skills still run with a warning.
+- Skills screen shows trust badges, source/publisher details, trust/re-sign/revoke actions and the
+  trusted-key list.
+- PC skill bridge: the PC screen can list and run skills on the paired desktop when it advertises
+  `skills` and `skill_run` (the 0.23.0 desktop does not yet, so the check is feature-gated).
 - Local/LAN providers: Ollama, LM Studio and llama.cpp presets. Local endpoints do not need an
   API key, and their URL/model are editable for a PC on the LAN.
 - Privacy mode keeps every prompt on local/LAN endpoints; offline mode additionally disables web
