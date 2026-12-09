@@ -12,6 +12,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
+private const val MAX_BYTES = 4L * 1024 * 1024
+
 @Serializable
 data class UsageBucket(
     val day: String,
@@ -62,7 +64,7 @@ class UsageStore(
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private var doc: UsageDocument = load()
 
-    fun today(): String = LocalDate.ofInstant(Instant.ofEpochMilli(clock()), zone).toString()
+    fun today(): String = Instant.ofEpochMilli(clock()).atZone(zone).toLocalDate().toString()
 
     @Synchronized
     fun buckets(day: String = today()): List<UsageBucket> =
@@ -175,7 +177,7 @@ class UsageStore(
     }
 
     private fun prune() {
-        val cutoff = LocalDate.ofInstant(Instant.ofEpochMilli(clock()), zone).minusDays(keepDays.toLong())
+        val cutoff = Instant.ofEpochMilli(clock()).atZone(zone).toLocalDate().minusDays(keepDays.toLong())
             .toString()
         // ISO dates compare lexicographically.
         doc = doc.copy(
@@ -185,7 +187,9 @@ class UsageStore(
     }
 
     private fun load(): UsageDocument = runCatching {
-        if (file.exists()) json.decodeFromString<UsageDocument>(file.readText()) else UsageDocument()
+        if (file.exists() && file.length() <= MAX_BYTES) {
+            json.decodeFromString<UsageDocument>(file.readText())
+        } else UsageDocument()
     }.getOrDefault(UsageDocument())
 
     private fun save() {

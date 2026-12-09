@@ -12,6 +12,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 
+private const val MAX_BYTES = 4L * 1024 * 1024
+
 @Serializable
 data class Workflow(
     val id: String,
@@ -156,7 +158,9 @@ class WorkflowStore(
     fun count(): Int = doc.workflows.size
 
     private fun load(): WorkflowsDoc = runCatching {
-        if (file.exists()) json.decodeFromString<WorkflowsDoc>(file.readText()) else WorkflowsDoc()
+        if (file.exists() && file.length() <= MAX_BYTES) {
+            json.decodeFromString<WorkflowsDoc>(file.readText())
+        } else WorkflowsDoc()
     }.getOrDefault(WorkflowsDoc())
 
     private fun save() {
@@ -218,7 +222,7 @@ object WorkflowSchedule {
         val normalized = WorkflowStore.normalizeTime(time) ?: return null
         val hour = normalized.substring(0, 2).toInt()
         val minute = normalized.substring(3, 5).toInt()
-        val date = LocalDate.ofInstant(Instant.ofEpochMilli(nowMs), zone)
+        val date = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
         return date.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
     }
 }

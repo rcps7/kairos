@@ -1,7 +1,16 @@
 # KAIROS for Android — Changelog
 
-## Unreleased (next Android release)
+## 0.23.0-android.3 (versionCode 8)
 
+- Refreshed Material 3 interface: vector tab icons, a branded top bar, layered surface colours,
+  bordered cards with accent headers, metric tiles in Operations, and consistent screen headers.
+- Chat: assistant avatar and better-contrasted bubbles, wider tap targets, citation chips, and a
+  rounded composer with dedicated dictation and send buttons; run-on/mode chips sit above it.
+- Plans: **Save as playbook** and **Run on PC** are balanced actions; Skills uses
+  **Save & sign** and a full-width **Run skill**.
+- Hardening: skill manifests are capped at 64 KiB and skill sources at 512 KiB; JSON state files
+  (usage, workflows, playbooks, trust, briefing) ignore files over 4 MiB; notification tab routing
+  is clamped to known screens; malformed state continues to fall back safely.
 - Signed skill manifests: saving a skill on the device writes `<name>.manifest.json` with the
   source SHA-256, publisher key id and an ECDSA P-256 signature over a canonical payload. The
   device signing key lives in the Android Keystore (via SecureStore).

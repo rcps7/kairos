@@ -33,8 +33,7 @@ class KairosJobService : Service() {
             .setContentText("Running queued agent jobs")
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true).build()
-        if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        else startForeground(ID, n)
+        startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         // The service stops itself once the queue drains. Callers never call stopService() directly:
         // stopping before onStartCommand reaches startForeground() crashes the app on Android 10+.
         if (watcher == null) {

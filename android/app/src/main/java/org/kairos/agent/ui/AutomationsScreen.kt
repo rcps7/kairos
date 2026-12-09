@@ -145,11 +145,9 @@ fun AutomationsScreen(app: KairosApp) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Text("Automations", style = MaterialTheme.typography.titleMedium)
-            Text("Briefings and workflows run on this phone. Android schedules the 15-minute " +
-                "check inexactly, so times can drift by a few minutes.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ScreenHeader("Automations",
+                "Briefings and workflows run on this phone. Android schedules the 15-minute " +
+                    "check inexactly, so times can drift by a few minutes.")
             if (status.isNotEmpty()) {
                 StatusLine(status, Modifier.testTag("automation_status"),
                     isError = status.contains("failed", true) || status.contains("denied", true))

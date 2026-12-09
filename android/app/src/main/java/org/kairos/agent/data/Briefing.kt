@@ -11,6 +11,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+private const val MAX_BYTES = 4L * 1024 * 1024
+
 @Serializable
 data class Briefing(
     val whenMs: Long,
@@ -25,7 +27,9 @@ class BriefingStore(private val file: File) {
 
     @Synchronized
     fun last(): Briefing? = runCatching {
-        if (file.exists()) json.decodeFromString<Briefing>(file.readText()) else null
+        if (file.exists() && file.length() <= MAX_BYTES) {
+            json.decodeFromString<Briefing>(file.readText())
+        } else null
     }.getOrNull()
 
     @Synchronized

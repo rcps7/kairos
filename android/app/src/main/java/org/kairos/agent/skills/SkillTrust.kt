@@ -11,6 +11,8 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.security.KeyPair
 
+private const val MAX_BYTES = 4L * 1024 * 1024
+
 @Serializable
 data class TrustedKey(
     val keyId: String,
@@ -60,7 +62,9 @@ class SkillTrustStore(
     }
 
     private fun load(): List<TrustedKey> = runCatching {
-        if (file.exists()) json.decodeFromString<List<TrustedKey>>(file.readText()) else emptyList()
+        if (file.exists() && file.length() <= MAX_BYTES) {
+            json.decodeFromString<List<TrustedKey>>(file.readText())
+        } else emptyList()
     }.getOrDefault(emptyList())
 
     private fun write(keys: List<TrustedKey>) {

@@ -38,7 +38,7 @@ object CalendarReader {
         limit: Int = 30,
     ): List<CalendarEvent> {
         if (!hasPermission(context)) return emptyList()
-        val date = LocalDate.ofInstant(Instant.ofEpochMilli(nowMs), zone)
+        val date = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
         val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
         val end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val projection = arrayOf(

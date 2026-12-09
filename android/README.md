@@ -9,6 +9,13 @@ Native Android (Kotlin + Jetpack Compose) port of [KAIROS](../README.md), the se
 - Desktop code audit: [`AUDIT_v0.16.5.md`](AUDIT_v0.16.5.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 
+## Interface
+
+The app uses Material 3 with the desktop KAIROS green accent, layered surfaces and bordered
+cards. The five main tabs (Chat, LLM, Agents, Docs, Plans) use vector icons; everything else is
+under **More**. Chat keeps 320 dp phones in mind: bubbles are width-capped, the composer is a
+rounded field with dedicated dictation/send buttons, and citation chips scroll horizontally.
+
 ## Distributions (product flavours)
 
 | Flavour | Media download (yt-dlp) | Where to get it |
@@ -141,7 +148,7 @@ property of the **remote protocol**, not of matching UI version numbers:
 - `RemoteTest` includes an optional real v2 interop test:
   `KAIROS_DESKTOP_V2_REPO=/path/to/desktop KAIROS_PYTHON=python gradle testFullDebugUnitTest --tests org.kairos.agent.RemoteTest`.
 - The Android `versionName` uses the desktop base it was branched from
-  (`0.23.0-android.2`), so the two version strings are expected to differ.
+  (`0.23.0-android.3`), so the two version strings are expected to differ.
 - The pairing link, HKDF key derivation, AES-256-GCM envelope and test vector are
   shared with the desktop tests. The desktop may be newer or older than the app as
   long as the protocol handshake remains compatible.

@@ -102,7 +102,12 @@ fun OperationsScreen(app: KairosApp) {
     ) {
         item {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("Operations", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text("Operations", style = MaterialTheme.typography.headlineSmall)
+                    Text("Local health, queue, plans and errors",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 TextButton(enabled = !refreshing, onClick = { refresh() },
                     modifier = Modifier.testTag("ops_refresh")) { Text("Refresh") }
             }
@@ -112,10 +117,17 @@ fun OperationsScreen(app: KairosApp) {
         }
         item {
             SectionCard(title = "Health", subtitle = if (refreshing) "Refreshing…" else "Local device state") {
-                HealthRow("Queue", "${app.jobs.pending()} pending · ${if (app.jobs.isBusy()) "busy" else "idle"}")
-                HealthRow("Conversations", "$sessionCount sessions")
-                HealthRow("Plans", "${plans.size} shown")
-                HealthRow("Storage", formatBytes(storageBytes))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatTile("Queue", "${app.jobs.pending()} · ${if (app.jobs.isBusy()) "busy" else "idle"}",
+                        Modifier.weight(1f), accent = app.jobs.isBusy())
+                    StatTile("Conversations", "$sessionCount", Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatTile("Plans", "${plans.size}", Modifier.weight(1f))
+                    StatTile("Storage", formatBytes(storageBytes), Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(10.dp))
                 HealthRow("PC pairing", if (app.remote() != null) "paired" else "not paired")
                 HealthRow("Routing", app.lastLlmRoute ?: "no calls yet")
                 HealthRow("Privacy", when {

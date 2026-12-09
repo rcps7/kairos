@@ -167,8 +167,10 @@ class SkillManager(
 
     init { dir.mkdirs() }
 
-    fun listFiles(): List<File> = dir.listFiles { f -> f.isFile && f.name.endsWith(".js") && !f.name.startsWith("_") }
-        ?.sortedBy { it.name }.orEmpty()
+    fun listFiles(): List<File> = dir.listFiles { f ->
+        f.isFile && f.name.endsWith(".js") && !f.name.startsWith("_") &&
+            f.length() <= MAX_SOURCE_BYTES
+    }?.sortedBy { it.name }.orEmpty()
 
     fun listSkills(): List<SkillInfo> = listFiles().map { f ->
         val source = f.readText()
@@ -183,7 +185,9 @@ class SkillManager(
     fun exists(name: String) = safeId(name) && confinePath(dir, name).isFile
 
     fun readSource(name: String): String = try {
-        confinePath(dir, name).let { if (it.isFile) it.readText() else "" }
+        confinePath(dir, name).let {
+            if (it.isFile && it.length() <= MAX_SOURCE_BYTES) it.readText() else ""
+        }
     } catch (e: IllegalArgumentException) { "" }
 
     fun saveSource(name: String, code: String): File = confinePath(dir, name).also { f ->
@@ -215,6 +219,7 @@ class SkillManager(
     suspend fun runSkill(name: String, args: Map<String, String> = emptyMap()): String {
         val f = confinePath(dir, name)
         if (!f.isFile) throw SkillError("Skill '$name' not found.")
+        if (f.length() > MAX_SOURCE_BYTES) throw SkillError("Skill '$name' is too large to run.")
         val source = f.readText()
         val verdict = trustFor(name, source)
         if (!verdict.runnable) throw SkillError(verdict.detail.ifBlank { "Skill is not trusted." })
@@ -222,6 +227,9 @@ class SkillManager(
     }
 
     companion object {
+        /** Skill sources are small JS files; refuse anything unexpectedly large. */
+        const val MAX_SOURCE_BYTES = 512L * 1024
+
         fun meta(source: String): Map<String, String> = source.lineSequence().take(20)
             .mapNotNull { Regex("^\\s*//\\s*(name|description)\\s*:\\s*(.*)$").find(it) }
             .associate { it.groupValues[1] to it.groupValues[2].trim() }

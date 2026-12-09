@@ -127,7 +127,9 @@ class SkillManifestStore(private val dir: File) {
 
     fun read(name: String): SkillManifest? = runCatching {
         val f = file(name)
-        if (f.isFile) SkillCrypto.json.decodeFromString<SkillManifest>(f.readText()) else null
+        if (f.isFile && f.length() <= MAX_MANIFEST_BYTES) {
+            SkillCrypto.json.decodeFromString<SkillManifest>(f.readText())
+        } else null
     }.getOrNull()
 
     fun write(manifest: SkillManifest) {
@@ -137,4 +139,6 @@ class SkillManifestStore(private val dir: File) {
     }
 
     fun delete(name: String) { file(name).delete() }
+
+    private companion object { const val MAX_MANIFEST_BYTES = 64L * 1024 }
 }

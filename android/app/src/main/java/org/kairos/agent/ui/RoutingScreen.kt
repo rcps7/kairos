@@ -89,10 +89,8 @@ fun RoutingScreen(app: KairosApp) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Text("Routing", style = MaterialTheme.typography.titleMedium)
-            Text("Choose where prompts go. Privacy and offline mode only allow local/LAN model servers.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ScreenHeader("Routing",
+                "Choose where prompts go. Privacy and offline mode only allow local/LAN model servers.")
             if (status.isNotEmpty()) {
                 StatusLine(status, Modifier.testTag("routing_status"),
                     isError = status.contains("unreachable", true) || status.contains("failed", true))

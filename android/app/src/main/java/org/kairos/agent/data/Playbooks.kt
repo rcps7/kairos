@@ -8,6 +8,8 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
 
+private const val MAX_BYTES = 4L * 1024 * 1024
+
 @Serializable
 data class Playbook(
     val id: String,
@@ -66,7 +68,9 @@ class PlaybookStore(
     fun count(): Int = read().size
 
     private fun read(): List<Playbook> = runCatching {
-        if (file.exists()) json.decodeFromString<List<Playbook>>(file.readText()) else emptyList()
+        if (file.exists() && file.length() <= MAX_BYTES) {
+            json.decodeFromString<List<Playbook>>(file.readText())
+        } else emptyList()
     }.getOrDefault(emptyList())
 
     private fun write(items: List<Playbook>) {
