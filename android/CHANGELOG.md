@@ -2,6 +2,14 @@
 
 ## Unreleased (next Android release)
 
+- Execute mode verifies each step with the model. A failed step is marked `error`, the reason is
+  recorded, and one corrective step is appended while replans remain (**Plans → Settings**,
+  0–5, default 1). Unavailable or non-JSON verification fails open instead of blocking the plan.
+- Playbooks: **Save** a durable plan to reuse its goal and steps locally, then run it without
+  replanning. Stored in `playbooks.json`, newest first, with delete.
+- Golden checks: a deterministic offline suite (tool parsing, plan JSON, capability-gated tool
+  disclosure, RAG markers, budget hard stop, PC transfer guard, plan store) runs from Operations
+  and its last report is kept locally.
 - Usage rollups: every completion records prompt/completion tokens per provider, model and day
   (estimated from characters when a streaming server omits `usage`). Operations shows today's
   totals and budget state.

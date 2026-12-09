@@ -79,6 +79,9 @@ class Agent(
     private val backend: ChatBackend,
     private val plans: PlanStore,
     private val memory: AgentMemory,
+    /** Step verification and replanning (desktop agent.verify_steps). */
+    private val verifySteps: () -> Boolean = { true },
+    private val maxReplans: () -> Int = { 1 },
 ) {
     suspend fun decompose(goal: String, context: String = ""): List<String> {
         val raw = try {
@@ -101,38 +104,103 @@ class Agent(
             val turn = engine.chatTurn(prompt, onDelta)
             return AgentResult("chat", turn.text, citations = turn.citations)
         }
+        return runPlan(prompt, decompose(prompt), m, progress)
+    }
 
+    /** Runs a known step list (a saved playbook) without asking the planner to decompose it. */
+    suspend fun runPlan(prompt: String, steps: List<String>, mode: String = "execute",
+                        progress: ((String) -> Unit)? = null): AgentResult {
+        val m = mode.lowercase().takeIf { it in setOf("plan", "execute") } ?: "execute"
+        val clean = steps.map { it.trim() }.filter { it.isNotEmpty() }.take(MAX_STEPS)
         // Plan/Execute turns are part of the conversation too, so persist both sides just like
         // Engine.chat does. Otherwise the turn vanishes from Chat after a restart while its plan
         // remains in the Plans tab.
         memory.append("user", "[$m] $prompt")
-        val steps = decompose(prompt)
-        val planId = plans.create(prompt, steps)
-        progress?.invoke("Plan created: ${steps.size} step(s).")
+        val planId = plans.create(prompt, clean)
+        progress?.invoke("Plan created: ${clean.size} step(s).")
         if (m == "plan") {
-            val text = formatPlan(steps) + "\n\n(plan id: $planId)"
+            val text = formatPlan(clean) + "\n\n(plan id: $planId)"
             memory.append("assistant", text)
-            return AgentResult("plan", text, planId, steps)
+            return AgentResult("plan", text, planId, clean)
         }
+        return executePlan(planId, prompt, progress)
+    }
 
-        val plan = plans.get(planId)!!
+    /** Executes steps with verification and bounded replanning (desktop _execute_plan_steps). */
+    private suspend fun executePlan(planId: String, goal: String,
+                                    progress: ((String) -> Unit)?): AgentResult {
         val results = mutableListOf<String>()
-        plan.steps.forEachIndexed { i, st ->
-            progress?.invoke("Executing step ${i + 1}/${plan.steps.size}: ${st.title}")
+        var steps = plans.get(planId)?.steps.orEmpty()
+        var replans = 0
+        var i = 0
+        var executed = 0
+        while (i < steps.size && executed < MAX_STEPS * 2) {
+            val st = steps[i]
+            progress?.invoke("Executing step ${i + 1}/${steps.size}: ${st.title}")
             plans.updateStep(st.id, "doing")
             val out = try {
-                executeStep(prompt, st.title, results).also { plans.updateStep(st.id, "done", it) }
+                executeStep(goal, st.title, results)
             } catch (e: Exception) {
-                "(step failed: ${e.message})".also { plans.updateStep(st.id, "error", it) }
+                "(step failed: ${e.message})"
             }
-            results += "${i + 1}. ${st.title}\n$out"
+            executed++
+            if (out.startsWith("(step failed:")) {
+                plans.updateStep(st.id, "error", out)
+                results += "${i + 1}. ${st.title}\n$out"
+                i++
+                continue
+            }
+
+            val verdict = verifyStep(goal, st.title, out, results)
+            if (verdict.ok) {
+                plans.updateStep(st.id, "done", out)
+                results += "${i + 1}. ${st.title}\n$out"
+            } else {
+                val issue = verdict.issue.ifBlank { "verification failed" }
+                plans.updateStep(st.id, "error", "$out\n\n[verify] $issue")
+                results += "${i + 1}. ${st.title}\n$out\n[verify failed: $issue]"
+                if (verdict.correction.isNotBlank() && replans < maxReplans().coerceAtLeast(0)) {
+                    replans++
+                    plans.addStep(planId, verdict.correction)
+                    steps = plans.get(planId)?.steps.orEmpty()
+                    progress?.invoke("Replanning: added corrective step ($replans/${maxReplans()}).")
+                }
+            }
+            i++
         }
         plans.setStatus(planId, "done")
         val final = results.joinToString("\n\n")
-        runCatching { memory.remember("[Task] $prompt\n${final.take(3000)}") }
+        runCatching { memory.remember("[Task] $goal\n${final.take(3000)}") }
         val text = "Executed plan ($planId):\n\n$final"
         memory.append("assistant", text)
-        return AgentResult("execute", text, planId, steps)
+        return AgentResult("execute", text, planId, steps.map { it.title })
+    }
+
+    /** Desktop _verify_step: a small JSON verdict; unparseable answers fail open. */
+    suspend fun verifyStep(goal: String, step: String, result: String,
+                           prior: List<String>): Verification {
+        if (!verifySteps()) return Verification(true)
+        val prompt = "You are a plan verification module. Decide whether the current step " +
+            "was completed correctly and usefully.\n" +
+            "Return ONLY JSON: {\"ok\": true|false, \"issue\": \"short reason\", " +
+            "\"correction\": \"one corrective next step, or empty\"}.\n\n" +
+            "GOAL:\n${goal.take(1500)}\n\nCURRENT STEP:\n${step.take(1000)}\n\n" +
+            "PRIOR RESULTS:\n" + prior.joinToString("\n").take(3000) +
+            "\n\nSTEP RESULT:\n${result.take(3000)}"
+        return try {
+            val raw = backend.complete(listOf(ChatMessage("system",
+                "You are a precise verifier. Answer with JSON only."), ChatMessage("user", prompt)), null)
+            val data = Structured.extractJson(raw) as? JsonObject
+                ?: return Verification(true)
+            Verification(
+                ok = data["ok"]?.jsonPrimitive?.booleanOrNull ?: true,
+                issue = data["issue"]?.jsonPrimitive?.contentOrNull.orEmpty().take(500),
+                correction = data["correction"]?.jsonPrimitive?.contentOrNull.orEmpty().take(500),
+            )
+        } catch (e: Exception) {
+            // Never block a plan because the verifier is unavailable.
+            Verification(true, issue = "verification unavailable: ${e.message}")
+        }
     }
 
     private suspend fun executeStep(goal: String, step: String, prior: List<String>): String {
@@ -140,7 +208,12 @@ class Agent(
             "\n\nCURRENT STEP:\n$step\n\nComplete ONLY this step. Use tools when needed; report the concrete result."
         return engine.runTurn(conv)
     }
+
+    companion object { const val MAX_STEPS = 20 }
 }
+
+/** Verification verdict for one plan step. */
+data class Verification(val ok: Boolean, val issue: String = "", val correction: String = "")
 
 /** Plan tools for the advanced <tool name="..."> protocol (desktop toolkit plan_*). */
 class PlanTools(private val plans: PlanStore, private val next: ToolRunner? = null) : ToolRunner {

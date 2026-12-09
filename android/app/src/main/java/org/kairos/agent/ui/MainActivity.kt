@@ -1155,7 +1155,42 @@ fun PlansScreen(app: KairosApp) {
     val scope = rememberCoroutineScope()
     var handoffStatus by remember { mutableStateOf("") }
     var handoffBusyId by remember { mutableStateOf<String?>(null) }
+    var playbooks by remember { mutableStateOf(app.playbooks.list(100)) }
+    var playbookStatus by remember { mutableStateOf("") }
+    var runningPlaybookId by remember { mutableStateOf<String?>(null) }
+    var saveFor by remember { mutableStateOf<org.kairos.agent.agent.Plan?>(null) }
+    var saveName by remember(saveFor) { mutableStateOf("") }
+    var showPlanSettings by remember { mutableStateOf(false) }
+    var verifySteps by remember(showPlanSettings) { mutableStateOf(app.settings.verifyPlanSteps) }
+    var maxReplansText by remember(showPlanSettings) {
+        mutableStateOf(app.settings.maxReplans.toString())
+    }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1500); plans = app.store.list(100) } }
+
+    fun runPlaybook(pb: org.kairos.agent.data.Playbook) {
+        if (runningPlaybookId != null) return
+        runningPlaybookId = pb.id
+        playbookStatus = "Running playbook \"${pb.name}\"…"
+        app.jobs.submit(
+            org.kairos.agent.jobs.Job(
+                label = "playbook",
+                onDone = { _, _ -> scope.launch {
+                    runningPlaybookId = null
+                    playbookStatus = "Playbook \"${pb.name}\" finished."
+                    plans = app.store.list(100)
+                } },
+                onError = { _, e -> scope.launch {
+                    runningPlaybookId = null
+                    playbookStatus = "Playbook failed: ${e.message}"
+                } },
+                run = { _, progress ->
+                    // Keep the turn in the conversation the user is looking at; jobs are FIFO.
+                    app.chatMemory.sessionId = app.settings.activeSessionId
+                    app.agent.runPlan(pb.goal, pb.steps, "execute") { progress(it) }.text
+                },
+            ),
+        )
+    }
 
     fun runOnPc(plan: org.kairos.agent.agent.Plan) {
         if (handoffBusyId != null) return
@@ -1207,13 +1242,61 @@ fun PlansScreen(app: KairosApp) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
-            Text("Plans", style = MaterialTheme.typography.titleMedium)
-            Text("Durable goals survive restarts; every step is tracked as it runs.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Plans", style = MaterialTheme.typography.titleMedium)
+                    Text("Durable goals survive restarts; every step is tracked as it runs.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = { showPlanSettings = true },
+                    modifier = Modifier.testTag("plan_settings")) { Text("Settings") }
+            }
             if (handoffStatus.isNotEmpty()) StatusLine(handoffStatus, Modifier.testTag("plan_handoff_status"),
                 isError = handoffStatus.contains("failed", true) || handoffStatus.contains("Pair", true))
+            if (playbookStatus.isNotEmpty()) StatusLine(playbookStatus,
+                Modifier.testTag("playbook_status"),
+                isError = playbookStatus.contains("failed", true))
         }
+        item {
+            SectionLabel("Playbooks (${playbooks.size})")
+            if (playbooks.isEmpty()) {
+                Text("Save a plan below to run it again without replanning.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        items(playbooks, key = { "pb-${it.id}" }) { pb ->
+            Card(Modifier.fillMaxWidth().testTag("playbook_${pb.id}")) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(pb.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Pill("${pb.steps.size} steps")
+                    }
+                    Text(pb.goal, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(
+                            enabled = runningPlaybookId == null,
+                            onClick = { runPlaybook(pb) },
+                            modifier = Modifier.testTag("playbook_run_${pb.id}"),
+                        ) { Text(if (runningPlaybookId == pb.id) "Running…" else "Run") }
+                        TextButton(
+                            enabled = runningPlaybookId == null,
+                            onClick = {
+                                app.playbooks.delete(pb.id)
+                                playbooks = app.playbooks.list(100)
+                                playbookStatus = "Deleted playbook \"${pb.name}\"."
+                            },
+                            modifier = Modifier.testTag("playbook_delete_${pb.id}"),
+                        ) { Text("Delete") }
+                    }
+                }
+            }
+        }
+        item { SectionLabel("Plans (${plans.size})") }
         if (plans.isEmpty()) {
             item {
                 EmptyState("\uD83D\uDDD2", "No plans yet",
@@ -1265,6 +1348,8 @@ fun PlansScreen(app: KairosApp) {
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { saveFor = p; saveName = p.goal.take(60) },
+                            modifier = Modifier.testTag("plan_save_${p.id}")) { Text("Save") }
                         if (app.remote() != null) {
                             TextButton(
                                 enabled = handoffBusyId == null,
@@ -1281,6 +1366,62 @@ fun PlansScreen(app: KairosApp) {
                 }
             }
         }
+    }
+    saveFor?.let { p ->
+        AlertDialog(
+            onDismissRequest = { saveFor = null },
+            title = { Text("Save as playbook") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("The goal and its ${p.steps.size} step(s) are saved locally and run without replanning.",
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(saveName, { saveName = it.take(120) },
+                        label = { Text("Playbook name") }, singleLine = true,
+                        modifier = Modifier.testTag("playbook_name"))
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = saveName.isNotBlank() && p.steps.isNotEmpty(), onClick = {
+                    val pb = app.playbooks.save(p.goal, p.steps.map { it.title }, saveName, p.id)
+                    playbooks = app.playbooks.list(100)
+                    playbookStatus = "Saved playbook \"${pb.name}\"."
+                    saveFor = null
+                }, modifier = Modifier.testTag("playbook_save")) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { saveFor = null }) { Text("Cancel") } },
+        )
+    }
+    if (showPlanSettings) {
+        val validReplans = (maxReplansText.toIntOrNull() ?: -1) in 0..5
+        AlertDialog(
+            onDismissRequest = { showPlanSettings = false },
+            title = { Text("Plan execution") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("Verify each step with the model", Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall)
+                        Switch(verifySteps, { verifySteps = it },
+                            modifier = Modifier.testTag("plan_verify_switch"))
+                    }
+                    OutlinedTextField(maxReplansText, { maxReplansText = it.filter(Char::isDigit) },
+                        label = { Text("Max replans (0-5)") }, singleLine = true,
+                        modifier = Modifier.testTag("plan_max_replans"))
+                    Text("A failed verification marks the step and adds one corrective step from the verifier. " +
+                        "Unavailable verification never blocks the plan.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = validReplans, onClick = {
+                    app.settings.verifyPlanSteps = verifySteps
+                    app.settings.maxReplans = maxReplansText.toInt()
+                    showPlanSettings = false
+                }, modifier = Modifier.testTag("plan_settings_save")) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showPlanSettings = false }) { Text("Cancel") } },
+        )
     }
 }
 

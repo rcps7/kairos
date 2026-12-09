@@ -188,6 +188,18 @@ property of the **remote protocol**, not of matching UI version numbers:
   to the model as numbered, untrusted `[S1]…` context, and shows them as source chips under the
   reply. Tap a chip to read the snippet.
 
+## Plans, playbooks and quality
+
+- Execute mode verifies every step with the model. A failed step is marked `error`, its reason is
+  kept, and one corrective step from the verifier is appended when replans remain. Configure
+  verification and **Max replans** (0–5, default 1) under **Plans → Settings**. If the verifier is
+  unavailable or returns non-JSON, the step is accepted rather than blocking the plan.
+- **Save** on a durable plan stores it as a local **playbook** (goal plus steps, 30 steps max).
+  Playbooks run without replanning and are listed above the plans.
+- **Operations → Quality checks** runs a deterministic, offline golden suite: tool parsing, plan
+  JSON, capability gating, RAG markers, budget hard stop, PC transfer guard and the plan store. The
+  last report is kept locally and shown with PASS/FAIL per check.
+
 ## Operations and health
 
 - **More → Operations** shows the live local queue, durable job records, durable plans with step

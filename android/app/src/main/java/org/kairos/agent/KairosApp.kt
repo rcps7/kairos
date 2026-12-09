@@ -72,6 +72,14 @@ class KairosApp : Application() {
     /** Daily token rollups and budgets. Written atomically; safe to read from the UI thread. */
     val usage by lazy { org.kairos.agent.data.UsageStore(java.io.File(filesDir, "usage.json")) }
 
+    /** Reusable plans saved from durable plans (desktop playbooks). */
+    val playbooks by lazy { org.kairos.agent.data.PlaybookStore(java.io.File(filesDir, "playbooks.json")) }
+
+    /** Last deterministic golden-task report shown in Operations. */
+    val goldenReports by lazy {
+        org.kairos.agent.agent.GoldenReportStore(java.io.File(filesDir, "golden.json"))
+    }
+
     /** Set when a budget crosses its warning threshold; the Chat screen shows it once. */
     @Volatile
     var budgetNotice: String? = null
@@ -339,7 +347,9 @@ class KairosApp : Application() {
         )
         email = EmailClient { emailConfig() }
         engine = Engine(characters, chatMemory, backend, tools = webTools)
-        agent = Agent(engine, backend, store, chatMemory)
+        agent = Agent(engine, backend, store, chatMemory,
+            verifySteps = { settings.verifyPlanSteps },
+            maxReplans = { settings.maxReplans })
         KairosJobService.observe(this, jobs)
         botHost = AppBotHost(this)
         if (settings.telegramEnabled) runCatching { TelegramService.start(this) }

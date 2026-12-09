@@ -59,6 +59,14 @@ class Settings(context: Context) {
         get() = p.getInt("usage_warn_percent", 80)
         set(v) = p.edit().putInt("usage_warn_percent", v.coerceIn(10, 99)).apply()
 
+    /** Verify each executed plan step with the model and replan on failure. */
+    var verifyPlanSteps: Boolean
+        get() = p.getBoolean("verify_plan_steps", true)
+        set(v) = p.edit().putBoolean("verify_plan_steps", v).apply()
+    var maxReplans: Int
+        get() = p.getInt("max_replans", 1)
+        set(v) = p.edit().putInt("max_replans", v.coerceIn(0, 5)).apply()
+
     /** "local" runs the on-device engine; "pc" delegates the turn to the paired desktop. */
     var chatTarget: String
         get() = p.getString("chat_target", "local")!!

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -54,6 +55,8 @@ fun OperationsScreen(app: KairosApp) {
     var usageBuckets by remember { mutableStateOf(emptyList<org.kairos.agent.data.UsageBucket>()) }
     var usageBudgets by remember { mutableStateOf(emptyList<org.kairos.agent.data.BudgetRule>()) }
     var usageTotal by remember { mutableStateOf(0L) }
+    var golden by remember { mutableStateOf(app.goldenReports.last()) }
+    var goldenBusy by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var confirmKill by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
@@ -117,6 +120,55 @@ fun OperationsScreen(app: KairosApp) {
                 HealthRow("Telegram", org.kairos.agent.telegram.TelegramService.status)
                 HealthRow("Last health check", formatTime(app.settings.lastHealthCheck))
                 HealthRow("Recorded errors", "${errors.size} shown")
+            }
+        }
+        item {
+            SectionCard(
+                title = "Quality checks",
+                subtitle = golden?.let { "${it.passed}/${it.total} passed" } ?: "Not run yet",
+            ) {
+                if (golden == null) {
+                    Text("The deterministic golden suite checks tool parsing, plan JSON, capability " +
+                        "gating, RAG markers, budgets and the transfer guard. It never calls a model.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    val report = golden!!
+                    Text("Last run: ${formatTime(report.whenMs)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    report.results.forEach { r ->
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.Top) {
+                            Text(if (r.ok) "PASS" else "FAIL", Modifier.width(44.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (r.ok) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.error)
+                            Text(r.name, Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (!r.ok) {
+                            Text(r.error.orEmpty(), style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                    TextButton(
+                        enabled = !goldenBusy,
+                        onClick = {
+                            goldenBusy = true
+                            scope.launch {
+                                val report = withContext(Dispatchers.IO) {
+                                    org.kairos.agent.agent.GoldenTasks.run(app.characters)
+                                        .also { app.goldenReports.save(it) }
+                                }
+                                golden = report
+                                goldenBusy = false
+                            }
+                        },
+                        modifier = Modifier.testTag("golden_run"),
+                    ) { Text(if (goldenBusy) "Running…" else "Run checks") }
+                }
             }
         }
         item {
