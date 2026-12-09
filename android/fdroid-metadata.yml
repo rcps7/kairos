@@ -32,6 +32,13 @@ RepoType: git
 Repo: https://github.com/rcps7/kairos.git
 
 Builds:
+  - versionName: 0.23.0-android.2
+    versionCode: 7
+    commit: 2f11ba50a6760edff2f23c570e9203188be3a8ff
+    subdir: android
+    gradle:
+      - fdroid
+    output: app/build/outputs/apk/fdroid/release/app-fdroid-release.apk
   - versionName: 0.23.0-android.1
     versionCode: 6
     commit: aaa646229e608fb4fd68ec1ac504e0f743f2b046
@@ -48,5 +55,5 @@ AllowedAPKSigningKeys: 7c6f186ea4be84fbec70c6ad6d42a19ced6536973e013f35d90bec89e
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9.]+-android\.[0-9]+$
-CurrentVersion: 0.23.0-android.1
-CurrentVersionCode: 6
+CurrentVersion: 0.23.0-android.2
+CurrentVersionCode: 7
