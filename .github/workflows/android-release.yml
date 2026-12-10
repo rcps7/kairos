@@ -64,7 +64,15 @@ jobs:
           echo "Building $VERSION (versionCode $CODE) for $TAG"
 
       - name: Build release APKs
-        run: gradle --no-daemon assembleFdroidRelease assembleFullRelease
+        run: |
+          set -euo pipefail
+          # Plugin/artifact downloads from Google Maven occasionally fail with a transient
+          # "plugin not found"; retry once with refreshed metadata before giving up.
+          if ! gradle --no-daemon assembleFdroidRelease assembleFullRelease; then
+            echo "First build attempt failed (usually a transient dependency download); retrying."
+            sleep 15
+            gradle --no-daemon --refresh-dependencies assembleFdroidRelease assembleFullRelease
+          fi
 
       - name: Collect APKs and checksums
         run: |
