@@ -58,8 +58,20 @@ class RemoteTest {
         }
     }
 
-    @Test fun probeReportsAuthenticationAndHints() {
-        val s = fakeServer(v2 = true)
+    @Test fun pairingLinkExtractionFromQrText() {
+        val p = Pairing("192.168.1.5", 8766, secret, "My PC")
+        val link = PairingLink.build(p)
+        assertEquals(p, PairingLink.extract(link))
+        assertEquals(p, PairingLink.extract("Scan this:\n$link\nThanks"))
+        assertEquals(p, PairingLink.extract("\"$link\""))
+        // JSON payloads are accepted too.
+        val json = """{"host":"192.168.1.5","port":8766,"key":"$secret","name":"My PC"}"""
+        assertEquals(p, PairingLink.extract(json))
+        assertNull(PairingLink.extract("just some text"))
+        assertNull(PairingLink.extract("""{"host":"1.2.3.4"}"""))
+    }
+
+    @Test fun probeReportsAuthenticationAndHints() {        val s = fakeServer(v2 = true)
         try {
             val good = RemoteClient(Pairing(s.hostName, s.port, secret, "PC")).probe()
             assertTrue(good.reachable)

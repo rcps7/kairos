@@ -148,7 +148,7 @@ property of the **remote protocol**, not of matching UI version numbers:
 - `RemoteTest` includes an optional real v2 interop test:
   `KAIROS_DESKTOP_V2_REPO=/path/to/desktop KAIROS_PYTHON=python gradle testFullDebugUnitTest --tests org.kairos.agent.RemoteTest`.
 - The Android `versionName` uses the desktop base it was branched from
-  (`0.23.0-android.4`), so the two version strings are expected to differ.
+  (`0.23.0-android.5`), so the two version strings are expected to differ.
 - The pairing link, HKDF key derivation, AES-256-GCM envelope and test vector are
   shared with the desktop tests. The desktop may be newer or older than the app as
   long as the protocol handshake remains compatible.
@@ -160,8 +160,10 @@ property of the **remote protocol**, not of matching UI version numbers:
 - In Chat, **Run on -> Paired PC** delegates the turn to the desktop. Chat returns the
   final answer; Plan/Execute polls the desktop job and shows its progress.
 - PC remote lists durable PC plans, imports them locally, and local Plans can be run on the PC.
-- Pair a PC by pasting the `kairos://pair` link or, if a Barcode Scanner app is installed,
-  scanning its QR code. No camera library or camera permission is bundled.
+- Pair a PC by scanning its pairing QR with the in-app camera scanner (CameraX + ZXing, no
+  Play Services, no external app) or by pasting the `kairos://pair` link. Scanning saves the
+  pairing and tests it immediately. `CAMERA` is requested only when the scanner opens.
+- The scanner needs a camera; devices without one can still paste the link.
 - **Forget** removes the pairing from this phone; to invalidate the secret everywhere, run
   `python -m kairos.remote_api pair` again on the PC (it issues a new secret).
 - **If the PC cannot be reached:** open **PC remote → Address** and use the PC's LAN IPv4 from

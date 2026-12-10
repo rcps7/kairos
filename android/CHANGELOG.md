@@ -1,5 +1,13 @@
 # KAIROS for Android — Changelog
 
+## 0.23.0-android.5 (versionCode 10)
+
+- Pair with the PC by scanning its pairing QR **inside the app** (CameraX + ZXing, Apache-2.0,
+  no Play Services, no external scanner app). The scanner accepts the plain `kairos://pair`
+  link (even when surrounded by other text) and JSON host/port/key payloads, saves the pairing
+  and immediately tests the connection.
+- `CAMERA` is requested only when opening the scanner, and the camera feature is optional.
+
 ## 0.23.0-android.4 (versionCode 9)
 
 - Moonshot/Kimi and reasoning models now send temperature **1.0** (their APIs reject other

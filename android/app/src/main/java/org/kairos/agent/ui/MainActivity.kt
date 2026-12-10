@@ -2462,23 +2462,10 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
             onIncomingConsumed()
         }
     }
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     val pairing = remember(link) { runCatching { org.kairos.agent.remote.PairingLink.parse(link) }.getOrNull() }
-    // Use an installed ZXing-compatible scanner; no camera library is bundled in the APK.
-    val qrIntent = remember {
-        android.content.Intent("com.google.zxing.client.android.SCAN")
-            .putExtra("SCAN_MODE", "QR_CODE")
-    }
-    val hasQrScanner = remember {
-        ctx.packageManager.queryIntentActivities(qrIntent, 0).isNotEmpty()
-    }
-    val qrLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        val text = result.data?.getStringExtra("SCAN_RESULT")
-        if (result.resultCode == android.app.Activity.RESULT_OK && !text.isNullOrBlank()) link = text
-    }
     var status by remember { mutableStateOf("") }
+    var scanning by remember { mutableStateOf(false) }
+    var autoTest by remember { mutableStateOf(false) }
     var prompt by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("chat") }
     var output by remember { mutableStateOf("") }
@@ -2509,6 +2496,46 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
         }
     }
 
+    fun probeReport(probe: org.kairos.agent.remote.RemoteProbe): String = buildString {
+        append(
+            when {
+                probe.authenticated -> "Connected"
+                probe.reachable -> "Reachable, but authentication failed"
+                else -> "Unreachable"
+            },
+        )
+        append(" · ${probe.latencyMs} ms")
+        probe.status?.let { append(" · ${it.display()}") }
+        if (probe.error.isNotBlank()) append("\n").append(probe.error)
+        if (probe.hint.isNotBlank()) append("\nHint: ").append(probe.hint)
+    }
+
+    if (scanning) {
+        QrScanScreen(
+            onResult = { text ->
+                val scanned = org.kairos.agent.remote.PairingLink.extract(text)
+                if (scanned != null) {
+                    val built = org.kairos.agent.remote.PairingLink.build(scanned)
+                    link = built
+                    app.secrets.put(SecureStore.REMOTE_PAIRING, built)
+                    status = "Paired with ${scanned.name} at ${scanned.host}:${scanned.port}."
+                    autoTest = true
+                } else {
+                    status = "That QR is not a KAIROS pairing code."
+                }
+                scanning = false
+            },
+            onCancel = { scanning = false },
+        )
+        return
+    }
+    LaunchedEffect(autoTest) {
+        if (autoTest) {
+            autoTest = false
+            io("Testing the scanned pairing…") { c -> status = probeReport(c.probe()) }
+        }
+    }
+
     LazyColumn(
         Modifier.fillMaxSize().testTag("pc"),
         contentPadding = PaddingValues(12.dp),
@@ -2521,7 +2548,7 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
         }
         item {
             SectionCard(title = "Pairing", subtitle = "Both devices must be on the same network.") {
-                Text("On the PC run: python -m kairos.remote_api pair, set remote.enabled, restart Kairos, then paste the kairos://pair link here and press Save.",
+                Text("On the PC open KAIROS → Remote control and show the pairing QR, or run python -m kairos.remote_api pair. Scan it here, or paste the kairos://pair link and press Save.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(link, { link = it.trim() }, Modifier.fillMaxWidth().testTag("pc_link"),
@@ -2537,14 +2564,10 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                         Text("Save pairing")
                     }
-                    if (hasQrScanner) {
-                        OutlinedButton(enabled = !busy, onClick = {
-                            runCatching { qrLauncher.launch(qrIntent) }
-                                .onFailure { status = "QR scanner could not be opened; paste the link instead." }
-                        }, modifier = Modifier.testTag("pc_scan"),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
-                            Text("Scan QR")
-                        }
+                    OutlinedButton(enabled = !busy, onClick = { scanning = true },
+                        modifier = Modifier.testTag("pc_scan"),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text("Scan QR")
                     }
                     OutlinedButton(onClick = {
                         app.secrets.put(SecureStore.REMOTE_PAIRING, null); link = ""
@@ -2553,24 +2576,7 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
                         Text("Forget")
                     }
                     OutlinedButton(enabled = !busy, onClick = {
-                        io("Checking the connection…") { c ->
-                            val probe = c.probe()
-                            scope.launch {
-                                status = buildString {
-                                    append(
-                                        when {
-                                            probe.authenticated -> "Connected"
-                                            probe.reachable -> "Reachable, but authentication failed"
-                                            else -> "Unreachable"
-                                        },
-                                    )
-                                    append(" · ${probe.latencyMs} ms")
-                                    probe.status?.let { append(" · ${it.display()}") }
-                                    if (probe.error.isNotBlank()) append("\n").append(probe.error)
-                                    if (probe.hint.isNotBlank()) append("\nHint: ").append(probe.hint)
-                                }
-                            }
-                        }
+                        io("Checking the connection…") { c -> status = probeReport(c.probe()) }
                     }, modifier = Modifier.testTag("pc_ping"),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                         Text("Test")

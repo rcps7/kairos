@@ -104,6 +104,28 @@ object PairingLink {
         return "kairos://pair?host=${enc(p.host)}&port=${p.port}&key=${enc(p.key)}&name=${enc(p.name)}"
     }
 
+    /**
+     * Pulls pairing data out of whatever a QR code contains: the plain `kairos://pair...` link
+     * (possibly surrounded by text), or a JSON object with host/port/key. Returns null otherwise.
+     */
+    fun extract(text: String): Pairing? {
+        val t = text.trim()
+        val idx = t.indexOf("kairos://pair", ignoreCase = true)
+        if (idx >= 0) {
+            var candidate = t.substring(idx)
+            val stop = candidate.indexOfFirst { it.isWhitespace() || it == '"' || it == '\'' || it == '>' }
+            if (stop > 0) candidate = candidate.substring(0, stop)
+            return runCatching { parse(candidate) }.getOrNull()
+        }
+        val json = runCatching { Json.parseToJsonElement(t).jsonObject }.getOrNull() ?: return null
+        fun str(key: String) = json[key]?.jsonPrimitive?.contentOrNull
+        val host = str("host").orEmpty()
+        val port = str("port")?.toIntOrNull() ?: return null
+        val key = str("key") ?: str("secret") ?: return null
+        val name = str("name").orEmpty().ifBlank { host }
+        return runCatching { parse(build(Pairing(host, port, key, name))) }.getOrNull()
+    }
+
     /** Returns host without scheme/path/brackets and the effective port. */
     private fun normalizeHost(raw: String, port: Int?): Pair<String, Int?> {
         var host = raw.trim()

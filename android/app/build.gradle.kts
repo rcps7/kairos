@@ -14,8 +14,8 @@ android {
         applicationId = "org.kairos.agent"
         minSdk = 29
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.23.0-android.4"
+        versionCode = 10
+        versionName = "0.23.0-android.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -113,6 +113,12 @@ dependencies {
     implementation("com.alphacephei:vosk-android:0.3.75")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // In-app pairing-QR scanning: Apache-2.0 ZXing core + AndroidX CameraX (no Play Services).
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("androidx.camera:camera-core:1.4.1")
+    implementation("androidx.camera:camera-camera2:1.4.1")
+    implementation("androidx.camera:camera-lifecycle:1.4.1")
+    implementation("androidx.camera:camera-view:1.4.1")
     // Persistent chat sessions and durable runtime records. KSP generates the Room DAOs.
     implementation("androidx.room:room-runtime:2.7.2")
     implementation("androidx.room:room-ktx:2.7.2")
