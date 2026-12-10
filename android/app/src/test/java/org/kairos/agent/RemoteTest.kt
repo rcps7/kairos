@@ -34,6 +34,49 @@ class RemoteTest {
         for (bad in listOf("https://x", "kairos://pair?host=1.2.3.4&port=0&key=$secret", "kairos://pair?host=a b&port=1&key=$secret",
                 "kairos://pair?host=1.2.3.4&port=80&key=short"))
             assertThrows(IllegalArgumentException::class.java) { PairingLink.parse(bad) }
+        assertEquals(p, PairingLink.parse(PairingLink.build(p)))
+    }
+
+    @Test fun pairingLinkVariantsAreAccepted() {
+        // A host pasted as a full URL, a `secret` alias and a port embedded in the host.
+        val urlHost = PairingLink.parse(
+            "kairos://pair?host=" + java.net.URLEncoder.encode("http://192.168.1.21:9000", "UTF-8") +
+                "&port=8766&secret=$secret&name=Studio")
+        assertEquals("192.168.1.21", urlHost.host)
+        assertEquals(9000, urlHost.port)
+        assertEquals("Studio", urlHost.name)
+
+        val withPort = PairingLink.parse("kairos://pair?host=192.168.1.22:9100&port=8766&key=$secret")
+        assertEquals("192.168.1.22", withPort.host)
+        assertEquals(9100, withPort.port)
+
+        val v6 = PairingLink.parse("kairos://pair?host=%5Bfe80%3A%3A1%5D&port=8766&key=$secret")
+        assertEquals("fe80::1", v6.host)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            PairingLink.parse("kairos://pair?host=0.0.0.0&port=8766&key=$secret")
+        }
+    }
+
+    @Test fun probeReportsAuthenticationAndHints() {
+        val s = fakeServer(v2 = true)
+        try {
+            val good = RemoteClient(Pairing(s.hostName, s.port, secret, "PC")).probe()
+            assertTrue(good.reachable)
+            assertTrue(good.authenticated)
+            assertEquals(2, good.status?.protocol)
+
+            val wrong = RemoteClient(
+                Pairing(s.hostName, s.port, RemoteCrypto.b64e(ByteArray(32) { 9 }), "PC")).probe()
+            assertTrue("hello should still answer", wrong.reachable)
+            assertFalse(wrong.authenticated)
+            assertTrue("expected a hint, got '${wrong.hint}'", wrong.hint.isNotBlank())
+        } finally { s.shutdown() }
+
+        val deadPort = java.net.ServerSocket(0).use { it.localPort }
+        val dead = RemoteClient(Pairing("127.0.0.1", deadPort, secret, "PC")).probe()
+        assertFalse(dead.reachable)
+        assertTrue("expected an explanation, got '${dead.error}'", dead.error.isNotBlank())
     }
 
     /** Minimal server implementing v1, plus the additive v2 operations when [v2] is set. */

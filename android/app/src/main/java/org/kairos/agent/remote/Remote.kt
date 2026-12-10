@@ -9,7 +9,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.net.URLDecoder
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -18,6 +21,7 @@ import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import javax.net.ssl.SSLException
 
 object RemoteCrypto {
     private val SALT = "kairos-remote".toByteArray()
@@ -62,23 +66,83 @@ object RemoteCrypto {
 data class Pairing(val host: String, val port: Int, val key: String, val name: String)
 
 object PairingLink {
-    /** Parse kairos://pair?host=..&port=..&key=..&name=.. (from `python -m kairos.remote_api pair`). */
+    /**
+     * Parse `kairos://pair?host=..&port=..&key=..&name=..` (from `python -m kairos.remote_api pair`).
+     * Also accepts a URL-encoded host, a `secret` alias for `key`, `H:MM`-style ports missing from
+     * the host, and links where the host is a full `http://ip:port` URL.
+     */
     fun parse(link: String): Pairing {
         val t = link.trim()
-        require(t.startsWith("kairos://pair?")) { "Not a Kairos pairing link." }
-        val q = t.substringAfter('?').split('&').filter { '=' in it }.associate {
-            it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8")
+        require(t.startsWith("kairos://pair", ignoreCase = true)) { "Not a Kairos pairing link." }
+        val query = t.substringAfter('?', "")
+        require(query.isNotBlank()) { "The pairing link has no parameters." }
+        val q = query.split('&').filter { '=' in it }.associate {
+            it.substringBefore('=').lowercase() to URLDecoder.decode(it.substringAfter('='), "UTF-8")
         }
-        val host = q["host"].orEmpty()
-        require(Regex("^[A-Za-z0-9.:\\-\\[\\]%]{1,100}$").matches(host)) { "Invalid host in pairing link." }
-        val port = q["port"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: throw IllegalArgumentException("Invalid port in pairing link.")
-        val key = q["key"].orEmpty()
-        require(runCatching { RemoteCrypto.b64d(key).size >= 32 }.getOrDefault(false)) { "Invalid key in pairing link." }
+        val (rawHost, urlPort) = normalizeHost(q["host"].orEmpty(), q["port"]?.toIntOrNull())
+        val host = rawHost.trim().trim('[', ']')
+        require(host.isNotEmpty()) { "The pairing link has no host." }
+        require(Regex("^[A-Za-z0-9.:\\-\\[\\]%]{1,100}$").matches(host)) {
+            "Invalid host in pairing link."
+        }
+        require(host != "0.0.0.0" && host != "::") {
+            "The pairing link points at 0.0.0.0. Run `python -m kairos.remote_api pair` on the PC " +
+                "so it prints its LAN address."
+        }
+        val port = urlPort?.takeIf { it in 1..65535 }
+            ?: throw IllegalArgumentException("Invalid port in pairing link.")
+        val key = q["key"] ?: q["secret"].orEmpty()
+        require(runCatching { RemoteCrypto.b64d(key).size >= 32 }.getOrDefault(false)) {
+            "Invalid key in pairing link."
+        }
         return Pairing(host, port, key, q["name"].orEmpty().ifBlank { host })
+    }
+
+    /** Builds the canonical link, used when the user edits the PC address. */
+    fun build(p: Pairing): String {
+        fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+        return "kairos://pair?host=${enc(p.host)}&port=${p.port}&key=${enc(p.key)}&name=${enc(p.name)}"
+    }
+
+    /** Returns host without scheme/path/brackets and the effective port. */
+    private fun normalizeHost(raw: String, port: Int?): Pair<String, Int?> {
+        var host = raw.trim()
+        if (host.isEmpty()) return host to port
+        if (host.contains("://")) {
+            val uri = runCatching { java.net.URI(host) }.getOrNull()
+            if (uri?.host != null) {
+                return uri.host to (uri.port.takeIf { it in 1..65535 } ?: port)
+            }
+        }
+        if (host.startsWith("[")) {
+            val end = host.indexOf(']')
+            if (end > 0) {
+                val h = host.substring(1, end)
+                val rest = host.substring(end + 1).removePrefix(":")
+                return h to (rest.toIntOrNull()?.takeIf { it in 1..65535 } ?: port)
+            }
+        }
+        if (host.count { it == ':' } == 1) {
+            val h = host.substringBefore(':')
+            val p = host.substringAfter(':').toIntOrNull()
+            if (p in 1..65535) return h to p
+        }
+        if (host.contains('/')) host = host.substringBefore('/')
+        return host.trim('[', ']') to port
     }
 }
 
 class RemoteError(msg: String) : Exception(msg)
+
+/** Result of a connection test; never throws so the UI can show actionable guidance. */
+data class RemoteProbe(
+    val reachable: Boolean,
+    val authenticated: Boolean,
+    val latencyMs: Long,
+    val status: RemoteStatus? = null,
+    val error: String = "",
+    val hint: String = "",
+)
 
 data class RemoteStep(
     val id: String,
@@ -151,18 +215,33 @@ class RemoteClient(
 
     fun call(op: String, args: JsonObject = JsonObject(emptyMap())): JsonElement {
         val ts = clock()
-        val plain = buildJsonObject { put("op", op); put("args", args) }.toString().toByteArray()
+        val plain = buildJsonObject {
+            put("op", op)
+            putJsonObject("args") {
+                put("client_name", "KAIROS Android")
+                args.forEach { (k, v) -> put(k, v) }
+            }
+        }.toString().toByteArray()
         val (nonce, ct) = RemoteCrypto.seal(key, plain, RemoteCrypto.reqAad(ts))
         val n = RemoteCrypto.b64e(nonce)
         val env = buildJsonObject { put("v", 1); put("kid", kid); put("ts", ts); put("n", n); put("c", RemoteCrypto.b64e(ct)) }
         val req = Request.Builder().url("$base/v1/rpc").post(env.toString().toRequestBody("application/json".toMediaType())).build()
-        http.newCall(req).execute().use { r ->
+        val r = try {
+            http.newCall(req).execute()
+        } catch (e: Exception) {
+            throw transportError(e)
+        }
+        r.use {
             val body = r.body?.string().orEmpty()
             if (r.code != 200) {
                 val msg = runCatching { Json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
                 throw RemoteError(when (r.code) {
-                    401 -> "PC rejected the request (${msg ?: "unauthorized"}). Pair again if the PC was re-paired."
-                    403 -> "PC only accepts phones on the same local network."
+                    401 -> if (msg?.contains("stale") == true)
+                        "The PC rejected the request because the clocks differ. Enable automatic date & time on both devices."
+                    else "PC rejected the request (${msg ?: "unauthorized"}). Pair again if the PC was re-paired."
+                    403 -> "PC only accepts phones on the same local network (turn off the VPN/mobile data)."
+                    404 -> "The PC does not expose the remote API at this address (HTTP 404). Check the port and that remote.enabled is true."
+                    413 -> "The request was too large for the PC."
                     429 -> "Too many failed attempts; wait a minute."
                     else -> "PC error ${r.code}: ${msg ?: body.take(200)}"
                 })
@@ -170,11 +249,71 @@ class RemoteClient(
             val o = Json.parseToJsonElement(body).jsonObject
             val out = try {
                 RemoteCrypto.open(key, RemoteCrypto.b64d(o["n"]!!.jsonPrimitive.content), RemoteCrypto.b64d(o["c"]!!.jsonPrimitive.content), RemoteCrypto.respAad(n))
-            } catch (e: Exception) { throw RemoteError("Response failed verification.") }
+            } catch (e: Exception) { throw RemoteError("Response failed verification. Pair again if the PC was re-paired.") }
             val res = Json.parseToJsonElement(String(out)).jsonObject
             if (res["ok"]?.jsonPrimitive?.booleanOrNull != true) throw RemoteError(res["error"]?.jsonPrimitive?.contentOrNull ?: "PC error")
             return res["result"] ?: JsonNull
         }
+    }
+
+    /** Actionable text for transport failures, with the address already included. */
+    private fun transportError(e: Exception): RemoteError {
+        if (e is RemoteError) return e
+        val where = "${pairing.host}:${pairing.port}"
+        val text = when (e) {
+            is UnknownHostException ->
+                "Cannot resolve \"$where\". Use the PC's numeric LAN address; .local names are not always resolvable on Android."
+            is ConnectException ->
+                "The PC refused the connection at $where. Start KAIROS on the PC with remote.enabled=true, allow port ${pairing.port} in the firewall, and keep both devices on the same Wi-Fi."
+            is SocketTimeoutException ->
+                "Timed out reaching $where. Check Wi-Fi/AP isolation and the PC firewall."
+            is SSLException ->
+                "$where answered with TLS, but pairing links use plain HTTP. Paste the kairos://pair link again."
+            is java.io.IOException ->
+                "Network error reaching $where: ${e.message ?: e.javaClass.simpleName}"
+            else -> e.message ?: e.toString()
+        }
+        val hint = if (pairing.host in setOf("localhost", "127.0.0.1", "::1")) {
+            " This address is the phone itself; edit the PC address to the PC's LAN IP."
+        } else ""
+        return RemoteError(text + hint)
+    }
+
+    /** Proves reachability and authentication without throwing; used by the PC screen test. */
+    fun probe(): RemoteProbe {
+        val started = System.nanoTime()
+        fun elapsed() = (System.nanoTime() - started) / 1_000_000
+        val hello = try { hello() } catch (e: Exception) { null }
+        if (hello == null) {
+            return try {
+                val s = status()
+                RemoteProbe(true, true, elapsed(), s)
+            } catch (e: Exception) {
+                val msg = (e as? RemoteError)?.message ?: transportError(e).message.orEmpty()
+                RemoteProbe(false, false, elapsed(), error = msg, hint = hintFor(msg))
+            }
+        }
+        return try {
+            val s = status()
+            RemoteProbe(true, true, elapsed(), s)
+        } catch (e: Exception) {
+            val msg = (e as? RemoteError)?.message ?: transportError(e).message.orEmpty()
+            RemoteProbe(true, false, elapsed(), hello, error = msg, hint = hintFor(msg))
+        }
+    }
+
+    private fun hintFor(message: String): String = when {
+        message.contains("clock", true) || message.contains("stale", true) ->
+            "Turn on automatic date & time on the phone and the PC."
+        message.contains("same local network", true) ->
+            "Disable VPNs/mobile data and join the same Wi-Fi as the PC."
+        message.contains("rejected", true) || message.contains("verification", true) ->
+            "Run `python -m kairos.remote_api pair` again and scan/paste the new link."
+        message.contains("refused", true) || message.contains("Timed out", true) ->
+            "Start KAIROS with remote.enabled=true and allow the port in the PC firewall."
+        message.contains("resolve", true) ->
+            "Edit the PC address and use the numeric IP shown by ipconfig."
+        else -> ""
     }
 
     private fun parseStatus(o: JsonObject): RemoteStatus {
@@ -201,9 +340,15 @@ class RemoteClient(
         val req = Request.Builder().url("$base/v1/hello")
             .header("User-Agent", "KAIROS-Android")
             .get().build()
-        http.newCall(req).execute().use { response ->
+        val response = try {
+            http.newCall(req).execute()
+        } catch (e: Exception) {
+            throw transportError(e)
+        }
+        response.use {
             val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw RemoteError("PC hello failed: HTTP ${response.code}")
+            if (!response.isSuccessful) throw RemoteError(
+                "PC hello failed: HTTP ${response.code}. Check the address and port.")
             return parseStatus(Json.parseToJsonElement(body).jsonObject)
         }
     }

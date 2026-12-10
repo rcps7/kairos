@@ -148,7 +148,7 @@ property of the **remote protocol**, not of matching UI version numbers:
 - `RemoteTest` includes an optional real v2 interop test:
   `KAIROS_DESKTOP_V2_REPO=/path/to/desktop KAIROS_PYTHON=python gradle testFullDebugUnitTest --tests org.kairos.agent.RemoteTest`.
 - The Android `versionName` uses the desktop base it was branched from
-  (`0.23.0-android.3`), so the two version strings are expected to differ.
+  (`0.23.0-android.4`), so the two version strings are expected to differ.
 - The pairing link, HKDF key derivation, AES-256-GCM envelope and test vector are
   shared with the desktop tests. The desktop may be newer or older than the app as
   long as the protocol handshake remains compatible.
@@ -164,6 +164,11 @@ property of the **remote protocol**, not of matching UI version numbers:
   scanning its QR code. No camera library or camera permission is bundled.
 - **Forget** removes the pairing from this phone; to invalidate the secret everywhere, run
   `python -m kairos.remote_api pair` again on the PC (it issues a new secret).
+- **If the PC cannot be reached:** open **PC remote → Address** and use the PC's LAN IPv4 from
+  `ipconfig` (`localhost`/`127.0.0.1` is the phone itself). Keep both devices on the same Wi-Fi
+  (turn off VPN/mobile data), start KAIROS with `remote.enabled` true, and allow TCP 8766 in the
+  PC firewall. **Test** reports reachable/authenticated, latency and a hint for the failure;
+  clock differences over two minutes are rejected, so keep automatic date & time on.
 - The Media screen can download on the paired PC and copy the verified file to the phone, with
   the optional SAF folder export. This is the media path for the fdroid build.
 - The PC remote screen shows job progress and offers best-effort **Cancel job** when the

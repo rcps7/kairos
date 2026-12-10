@@ -57,6 +57,20 @@ object Providers {
 
     fun byId(id: String): ProviderPreset? = PRESETS.firstOrNull { it.id == id }
 
+    /**
+     * Sampling temperature for a provider/model. Moonshot/Kimi and reasoning models reject
+     * anything but 1.0 (Kimi K2/K3 thinking modes), so they always get 1.0.
+     */
+    fun temperature(providerId: String, model: String): Double {
+        val m = model.lowercase()
+        return when {
+            providerId == "moonshot" -> 1.0
+            listOf("reasoner", "thinking", "deepseek-r1", "kimi", "o1", "o3")
+                .any { m.contains(it) } -> 1.0
+            else -> 0.7
+        }
+    }
+
     /** Derive the OpenAI-style /models endpoint from the chat URL (port of LLMClient.models_url). */
     fun modelsUrl(apiUrl: String): String {
         var url = apiUrl.trim()

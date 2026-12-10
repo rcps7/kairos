@@ -63,6 +63,18 @@ class LlmClientTest {
         }
     }
 
+    @Test fun chatSendsTheRequestedTemperature() = runTest {
+        MockWebServer().use { s ->
+            s.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"ok"}}]}"""))
+            s.start()
+            c.chat(s.url("/v1/chat/completions").toString(), "k", "kimi-k3",
+                listOf(ChatMessage("user", "ping")), temperature = 1.0)
+            val body = s.takeRequest().body.readUtf8()
+            assertTrue("temperature must be 1.0 for Moonshot, body=$body",
+                body.contains("\"temperature\":1.0"))
+        }
+    }
+
     @Test fun localChatWithoutKeySendsNoAuthorization() = runTest {
         MockWebServer().use { s ->
             s.enqueue(MockResponse().setBody("""{"choices":[{"message":{"content":"local ok"}}]}"""))

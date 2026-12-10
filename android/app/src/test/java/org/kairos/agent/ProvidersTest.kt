@@ -20,6 +20,16 @@ class ProvidersTest {
         assertEquals("my-model", Providers.fallbackModels("custom", current = "my-model")[0])
     }
 
+    @Test fun samplingTemperatureForProviderAndModel() {
+        assertEquals(1.0, Providers.temperature("moonshot", "kimi-k3"), 0.0)
+        assertEquals(1.0, Providers.temperature("moonshot", "moonshot-v1-32k"), 0.0)
+        assertEquals(1.0, Providers.temperature("deepseek", "deepseek-reasoner"), 0.0)
+        assertEquals(1.0, Providers.temperature("openai", "o3-mini"), 0.0)
+        assertEquals(1.0, Providers.temperature("custom", "some-thinking-model"), 0.0)
+        assertEquals(0.7, Providers.temperature("openai", "gpt-4o-mini"), 0.0)
+        assertEquals(0.7, Providers.temperature("ollama", "llama3.2"), 0.0)
+    }
+
     @Test fun customEmptyUrlDoesNotInheritAllPresets() {
         assertEquals(emptyList<String>(), Providers.fallbackModels("custom", apiUrl = ""))
     }

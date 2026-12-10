@@ -1,5 +1,19 @@
 # KAIROS for Android — Changelog
 
+## 0.23.0-android.4 (versionCode 9)
+
+- Moonshot/Kimi and reasoning models now send temperature **1.0** (their APIs reject other
+  values); other providers keep 0.7.
+- PC remote connection failures are explained instead of surfacing raw exceptions: refused,
+  timeout, DNS, TLS and clock-skew cases now include the address and a concrete hint.
+- **Test** on the PC screen returns a structured report (reachable / authenticated, latency,
+  protocol, features, error and hint). The probe distinguishes "PC unreachable" from "pairing
+  rejected".
+- Pairing links accept a URL-style host, a `secret` alias and a port embedded in the host, and
+  reject `0.0.0.0` with a clear message. **Address** lets you fix the host/port without
+  re-pairing (the key is preserved).
+- Requests identify the client (`client_name`), so the desktop can show the phone name.
+
 ## 0.23.0-android.3 (versionCode 8)
 
 - Refreshed Material 3 interface: vector tab icons, a branded top bar, layered surface colours,

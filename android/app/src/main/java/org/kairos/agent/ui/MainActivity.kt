@@ -2482,6 +2482,9 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
     var prompt by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("chat") }
     var output by remember { mutableStateOf("") }
+    var showAddress by remember { mutableStateOf(false) }
+    var editHost by remember(showAddress) { mutableStateOf(pairing?.host.orEmpty()) }
+    var editPort by remember(showAddress) { mutableStateOf(pairing?.port?.toString() ?: "8766") }
     var jobs by remember { mutableStateOf<List<org.kairos.agent.remote.RemoteJob>>(emptyList()) }
     var plans by remember { mutableStateOf<List<org.kairos.agent.remote.RemotePlan>>(emptyList()) }
     var pcSkills by remember { mutableStateOf<List<org.kairos.agent.remote.RemoteSkill>>(emptyList()) }
@@ -2550,10 +2553,35 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
                         Text("Forget")
                     }
                     OutlinedButton(enabled = !busy, onClick = {
-                        io("Connecting…") { c -> val s = c.ping(); scope.launch { status = "Connected: $s" } }
+                        io("Checking the connection…") { c ->
+                            val probe = c.probe()
+                            scope.launch {
+                                status = buildString {
+                                    append(
+                                        when {
+                                            probe.authenticated -> "Connected"
+                                            probe.reachable -> "Reachable, but authentication failed"
+                                            else -> "Unreachable"
+                                        },
+                                    )
+                                    append(" · ${probe.latencyMs} ms")
+                                    probe.status?.let { append(" · ${it.display()}") }
+                                    if (probe.error.isNotBlank()) append("\n").append(probe.error)
+                                    if (probe.hint.isNotBlank()) append("\nHint: ").append(probe.hint)
+                                }
+                            }
+                        }
                     }, modifier = Modifier.testTag("pc_ping"),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                         Text("Test")
+                    }
+                    OutlinedButton(enabled = pairing != null && !busy, onClick = {
+                        editHost = pairing?.host.orEmpty()
+                        editPort = pairing?.port?.toString() ?: "8766"
+                        showAddress = true
+                    }, modifier = Modifier.testTag("pc_address"),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text("Address")
                     }
                 }
                 if (pairing != null) {
@@ -2822,4 +2850,40 @@ fun PcScreen(app: KairosApp, incomingLink: String? = null, onIncomingConsumed: (
         title = { Text("Kill switch on the PC?") }, text = { Text("This stops Kairos on the paired PC.") },
         confirmButton = { TextButton(onClick = { confirmKill = false; io("Sending kill…") { c -> val r = c.kill(); scope.launch { status = r } } }) { Text("Kill") } },
         dismissButton = { TextButton(onClick = { confirmKill = false }) { Text("Cancel") } })
+    if (showAddress && pairing != null) {
+        val hostValid = editHost.trim().isNotEmpty() &&
+            editHost.trim() != "0.0.0.0" && editHost.trim() != "::"
+        val portValid = (editPort.toIntOrNull() ?: 0) in 1..65535
+        AlertDialog(
+            onDismissRequest = { showAddress = false },
+            title = { Text("PC address") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Use the PC's LAN IPv4 address from `ipconfig` (for example 192.168.1.20). " +
+                        "Do not use localhost, 0.0.0.0 or the public internet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedTextField(editHost, { editHost = it.trim() },
+                        label = { Text("Host / IP") }, singleLine = true,
+                        isError = !hostValid, modifier = Modifier.testTag("pc_host"))
+                    OutlinedTextField(editPort, { editPort = it.filter(Char::isDigit) },
+                        label = { Text("Port") }, singleLine = true,
+                        isError = !portValid, modifier = Modifier.testTag("pc_port"))
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = hostValid && portValid, onClick = {
+                    val updated = pairing!!.copy(
+                        host = editHost.trim(),
+                        port = editPort.toInt(),
+                    )
+                    link = org.kairos.agent.remote.PairingLink.build(updated)
+                    app.secrets.put(SecureStore.REMOTE_PAIRING, link)
+                    status = "Address saved: ${updated.host}:${updated.port}. Press Test."
+                    showAddress = false
+                }, modifier = Modifier.testTag("pc_address_save")) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showAddress = false }) { Text("Cancel") } },
+        )
+    }
 }

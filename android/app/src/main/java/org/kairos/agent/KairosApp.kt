@@ -364,6 +364,7 @@ class KairosApp : Application() {
                         target.apiUrl,
                         secrets.get(SecureStore.apiKeyName(pid)).orEmpty(),
                         model, messages,
+                        temperature = org.kairos.agent.llm.Providers.temperature(pid, model),
                         onDelta = wrapped,
                         requireKey = !target.local,
                     )
