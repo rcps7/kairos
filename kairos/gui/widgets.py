@@ -178,7 +178,7 @@ class MessageBubble(QFrame):
         self._adjust_height()
 
 
-class OutputDialog(QDialog):
+class OutputDialog(KairosDialog):
     """A resizable, copyable window for long/verified output."""
 
     def __init__(self, title: str, text: str, parent=None):

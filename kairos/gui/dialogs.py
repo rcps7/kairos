@@ -49,7 +49,7 @@ from .widgets import *  # noqa
 from .widgets import _format_response  # noqa
 from .workers import *  # noqa
 
-class ProviderDialog(QDialog):
+class ProviderDialog(KairosDialog):
     def __init__(self, engine, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -140,7 +140,7 @@ class ProviderDialog(QDialog):
         self.refresh()
 
 
-class ProviderEditDialog(QDialog):
+class ProviderEditDialog(KairosDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Add LLM Provider")
@@ -189,7 +189,7 @@ class ProviderEditDialog(QDialog):
         super().accept()
 
 
-class StorageDialog(QDialog):
+class StorageDialog(KairosDialog):
     def __init__(self, engine, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -230,7 +230,7 @@ class StorageDialog(QDialog):
         super().accept()
 
 
-class MiroFishDialog(QDialog):
+class MiroFishDialog(KairosDialog):
     def __init__(self, engine, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -274,7 +274,7 @@ class MiroFishDialog(QDialog):
         super().accept()
 
 
-class EmailDialog(QDialog):
+class EmailDialog(KairosDialog):
     def __init__(self, engine, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -323,7 +323,7 @@ class EmailDialog(QDialog):
         super().accept()
 
 
-class TelegramDialog(QDialog):
+class TelegramDialog(KairosDialog):
     def __init__(self, engine, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -463,7 +463,7 @@ class TelegramDialog(QDialog):
         super().accept()
 
 
-class PeripheralDialog(QDialog):
+class PeripheralDialog(KairosDialog):
     def __init__(self, engine, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -580,7 +580,7 @@ class PeripheralDialog(QDialog):
             QMessageBox.warning(self, "Kairos", f"Read failed: {e}")
 
 
-class SkillDialog(QDialog):
+class SkillDialog(KairosDialog):
     def __init__(self, engine, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -818,7 +818,7 @@ class SkillDialog(QDialog):
             parent.refresh_status_bar()
 
 
-class CharacterDialog(QDialog):
+class CharacterDialog(KairosDialog):
     """Manage agent characters: view, create, edit, duplicate, delete, activate."""
 
     def __init__(self, engine, parent=None):
@@ -826,9 +826,13 @@ class CharacterDialog(QDialog):
         self.engine = engine
         self.setWindowTitle("Agent Characters")
         self.setStyleSheet(_dialog_style())
-        self.setMinimumSize(960, 640)
+        # Large editor that still fits any monitor (clamped on showEvent).
+        self._fit_fraction = 0.92
+        self._preferred_max = (1500, 980)
+        self.setMinimumSize(720, 520)
         self.resize(1220, 840)
         self._current_id = None
+        self._creating = False
         self._last_editor = None
         self._edit_buttons = []
         self.build_ui()
@@ -1067,6 +1071,7 @@ class CharacterDialog(QDialog):
         if not prof:
             return
         self._current_id = cid
+        self._creating = False
         self._load(prof)
 
     def _load(self, prof):
@@ -1104,6 +1109,7 @@ class CharacterDialog(QDialog):
         self._update_edit_target_label()
         for chk in self.cap_checks.values():
             chk.setEnabled(not builtin and not self.all_caps_check.isChecked())
+        self.save_btn.setText("Save")
         self.save_btn.setEnabled(not builtin)
         self.delete_btn.setEnabled(not builtin)
         self.reset_btn.setEnabled(builtin)
@@ -1135,22 +1141,40 @@ class CharacterDialog(QDialog):
 
     # ---- actions ----
     def _new(self):
-        from PySide6.QtWidgets import QInputDialog
-        name, ok = QInputDialog.getText(self, "New Character", "Character name:")
-        if not ok or not name.strip():
-            return
-        description, ok2 = QInputDialog.getText(
-            self, "New Character", "Short description (optional):"
-        )
-        if not ok2:
-            description = ""
-        try:
-            prof = self.engine.create_character(name.strip(), description.strip())
-        except Exception as e:
-            QMessageBox.warning(self, "Kairos", f"Create failed: {e}")
-            return
-        self.refresh_list()
-        self._select_id(prof["id"])
+        """Start creating a character in the full editor (no popup prompts)."""
+        self._creating = True
+        self._current_id = None
+        self.char_list.blockSignals(True)
+        self.char_list.clearSelection()
+        self.char_list.setCurrentRow(-1)
+        self.char_list.blockSignals(False)
+        self.name_edit.clear()
+        self.icon_edit.clear()
+        self.desc_edit.clear()
+        self.prompt_edit.clear()
+        self.disclaimer_edit.clear()
+        self.skills_edit.clear()
+        self.all_caps_check.setChecked(True)
+        for chk in self.cap_checks.values():
+            chk.setChecked(True)
+        self._toggle_all_caps(True)
+        for w in (self.name_edit, self.icon_edit, self.desc_edit, self.prompt_edit,
+                  self.disclaimer_edit, self.all_caps_check, self.skills_edit):
+            w.setEnabled(True)
+        for btn in self._edit_buttons:
+            btn.setEnabled(True)
+        for chk in self.cap_checks.values():
+            chk.setEnabled(False)
+        self.builtin_label.setText(
+            "New character (unsaved). Use the text tools to edit the "
+            "description and system prompt, then click Create.")
+        self.save_btn.setText("Create")
+        self.save_btn.setEnabled(True)
+        self.delete_btn.setEnabled(False)
+        self.reset_btn.setEnabled(False)
+        self._last_editor = self.desc_edit
+        self._update_edit_target_label()
+        self.name_edit.setFocus()
 
     def _duplicate(self):
         if not self._current_id:
@@ -1170,6 +1194,24 @@ class CharacterDialog(QDialog):
                 return
 
     def _save(self):
+        if self._creating:
+            profile = self._collect()
+            if not profile["name"]:
+                QMessageBox.warning(self, "Kairos", "Character name is required.")
+                return
+            try:
+                prof = self.engine.create_character(
+                    profile["name"], profile["description"],
+                    system_prompt=profile["system_prompt"] or None,
+                    icon=profile["icon"], disclaimer=profile["disclaimer"],
+                    capabilities=profile["capabilities"], skills=profile["skills"])
+            except Exception as e:
+                QMessageBox.warning(self, "Kairos", f"Create failed: {e}")
+                return
+            self._creating = False
+            self.refresh_list()
+            self._select_id(prof["id"])
+            return
         if not self._current_id:
             return
         profile = self._collect()
@@ -1249,7 +1291,7 @@ class CharacterDialog(QDialog):
         self._select_id(self._current_id)
 
 
-class PendingDialog(QDialog):
+class PendingDialog(KairosDialog):
     """Review, edit, approve or reject proposed graph knowledge."""
 
     def __init__(self, engine, parent=None):
@@ -1363,7 +1405,7 @@ class PendingDialog(QDialog):
         self.refresh()
 
 
-class GraphEntityDialog(QDialog):
+class GraphEntityDialog(KairosDialog):
     """A roomy editor for a single knowledge-graph entity."""
 
     def __init__(self, engine, entity, parent=None):
@@ -1427,7 +1469,7 @@ class GraphEntityDialog(QDialog):
         self.accept()
 
 
-class GraphDialog(QDialog):
+class GraphDialog(KairosDialog):
     """Search, edit and delete long-term knowledge graph data."""
 
     def __init__(self, engine, parent=None):
@@ -1625,7 +1667,7 @@ class GraphDialog(QDialog):
             + (f"\nError: {result.get('error')}" if result.get("error") else ""))
 
 
-class MyCallSignDialog(QDialog):
+class MyCallSignDialog(KairosDialog):
     def __init__(self, engine, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -1692,7 +1734,7 @@ class MyCallSignDialog(QDialog):
         if not png:
             QMessageBox.information(self, "Kairos", "QR code not available.")
             return
-        dlg = QDialog(self)
+        dlg = KairosDialog(self)
         dlg.setWindowTitle("Call Sign QR")
         v = QVBoxLayout(dlg)
         lbl = QLabel()
@@ -1703,7 +1745,7 @@ class MyCallSignDialog(QDialog):
         dlg.exec()
 
 
-class ConnectDialog(QDialog):
+class ConnectDialog(KairosDialog):
     def __init__(self, engine, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -1774,7 +1816,7 @@ class ConnectDialog(QDialog):
         QMessageBox.warning(self, "Kairos", msg)
 
 
-class IncomingRequestDialog(QDialog):
+class IncomingRequestDialog(KairosDialog):
     def __init__(self, req, parent=None):
         super().__init__(parent)
         self.req = req
@@ -1814,7 +1856,7 @@ class IncomingRequestDialog(QDialog):
         self.reject()
 
 
-class CollaborationWindow(QDialog):
+class CollaborationWindow(KairosDialog):
     sig_project = Signal()
     sig_remote_video = Signal(bytes)
 
@@ -2037,7 +2079,7 @@ class CollaborationWindow(QDialog):
         self.view.append(f'<span style="color:{color}"><b>{label}:</b> {html.escape(text)}</span>')
 
 
-class SendFileDialog(QDialog):
+class SendFileDialog(KairosDialog):
     def __init__(self, engine, sessions, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -2096,7 +2138,7 @@ class SendFileDialog(QDialog):
         self.status.setText(f"Failed: {msg}")
 
 
-class FederatedDialog(QDialog):
+class FederatedDialog(KairosDialog):
     def __init__(self, engine, sessions, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -2156,7 +2198,7 @@ class FederatedDialog(QDialog):
         self.result.setHtml(f"<span style='color:{RED}'>Failed: {html.escape(msg)}</span>")
 
 
-class DiscoverDialog(QDialog):
+class DiscoverDialog(KairosDialog):
     def __init__(self, engine, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -2220,7 +2262,7 @@ class DiscoverDialog(QDialog):
         self._cw.start()
 
 
-class AgentSettingsDialog(QDialog):
+class AgentSettingsDialog(KairosDialog):
     """Configure agent capabilities, MCP, connectors, image gen and Discord."""
 
     def __init__(self, engine, parent=None):
@@ -2548,7 +2590,7 @@ class AgentSettingsDialog(QDialog):
         super().accept()
 
 
-class UsageTracesDialog(QDialog):
+class UsageTracesDialog(KairosDialog):
     def __init__(self, engine, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -2593,7 +2635,7 @@ class UsageTracesDialog(QDialog):
         self.view.setPlainText("\n".join(lines))
 
 
-class PlansDialog(QDialog):
+class PlansDialog(KairosDialog):
     def __init__(self, engine, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -2626,7 +2668,7 @@ class PlansDialog(QDialog):
         self.view.setPlainText("\n".join(lines))
 
 
-class PredictDialog(QDialog):
+class PredictDialog(KairosDialog):
     def __init__(self, engine, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -2741,7 +2783,7 @@ class PredictDialog(QDialog):
         self.result_display.setPlainText(f"[Error] {msg}")
 
 
-class RetentionDialog(QDialog):
+class RetentionDialog(KairosDialog):
     def __init__(self, engine, parent=None):
         super().__init__(parent)
         self.engine = engine
@@ -2863,7 +2905,7 @@ class RetentionDialog(QDialog):
         self.accept()
 
 
-class GitDialog(QDialog):
+class GitDialog(KairosDialog):
     """Git & version-control workflows (uses the system git CLI)."""
 
     def __init__(self, engine, parent=None):
@@ -3004,7 +3046,7 @@ class GitDialog(QDialog):
         self.branch_name.clear()
 
 
-class WebhookDialog(QDialog):
+class WebhookDialog(KairosDialog):
     """Configure the inbound/outbound webhook endpoint."""
 
     def __init__(self, engine, parent=None):
@@ -3118,7 +3160,7 @@ class WebhookDialog(QDialog):
         self.accept()
 
 
-class MobileRemoteDialog(QDialog):
+class MobileRemoteDialog(KairosDialog):
     """Pair, inspect and manage the KAIROS mobile companion channel."""
 
     def __init__(self, engine, parent=None):
@@ -3468,7 +3510,7 @@ class MobileRemoteDialog(QDialog):
         self._run_action("revoke")
 
 
-class SelfHealDialog(QDialog):
+class SelfHealDialog(KairosDialog):
     """Self-Repair centre: idle analysis, proposal review, approval and rollback."""
 
     def __init__(self, engine, parent=None):
@@ -3724,7 +3766,7 @@ class SelfHealDialog(QDialog):
             b.setEnabled(not busy)
 
 
-class MissionControlDialog(QDialog):
+class MissionControlDialog(KairosDialog):
     """Live operations dashboard: jobs, plans, scheduler, approvals, usage, health."""
 
     def __init__(self, engine, jobs=None, parent=None):
@@ -3872,7 +3914,7 @@ class MissionControlDialog(QDialog):
         self._refresh()
 
 
-class WorkflowDialog(QDialog):
+class WorkflowDialog(KairosDialog):
     """Create, inspect, run and approve durable workflows."""
 
     def __init__(self, engine, parent=None):
@@ -4121,7 +4163,7 @@ class WorkflowDialog(QDialog):
         self._refresh()
 
 
-class ArtifactsDialog(QDialog):
+class ArtifactsDialog(KairosDialog):
     """Drawings & Design: generate SVG from a description, write documents, manage files."""
 
     def __init__(self, engine, parent=None):
@@ -4287,7 +4329,7 @@ class ArtifactsDialog(QDialog):
             QMessageBox.warning(self, "Kairos", f"Save failed: {e}")
 
 
-class BrowserAgentDialog(QDialog):
+class BrowserAgentDialog(KairosDialog):
     """Browser Agent: drive a real browser to browse, fill forms and design."""
 
     def __init__(self, engine, parent=None):

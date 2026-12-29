@@ -94,6 +94,10 @@ class KairosGUI(QMainWindow):
         self.init_ui()
         self._wire_collaboration()
         self._restore_conversation()
+        try:
+            fit_window_to_screen(self, preferred=(1280, 800))
+        except Exception:
+            pass
 
     def _wire_collaboration(self):
         collab = getattr(self.engine, "collab", None)

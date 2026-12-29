@@ -228,41 +228,73 @@ def test_secrets_include_video_key(monkeypatch, tmp_path):
     assert hydrated["agent"]["video"]["api_key"] == "VID-SENTINEL"
 
 
-def test_character_dialog_roomier_with_edit_buttons():
+class _CharEngine:
+    active_character = "c1"
+
+    def __init__(self):
+        self.profiles = {
+            "c1": {"id": "c1", "name": "Demo", "icon": "", "description": "desc",
+                   "system_prompt": "prompt", "disclaimer": None,
+                   "capabilities": None, "skills": None, "builtin": False}
+        }
+        self.created = []
+
+    @property
+    def characters(self):
+        outer = self
+
+        class _C:
+            def get(self, cid):
+                return outer.profiles.get(cid)
+
+            def active(self):
+                return outer.profiles.get(outer.active_character)
+
+        return _C()
+
+    def list_characters(self):
+        return list(self.profiles.values())
+
+    def save_character(self, profile):
+        self.profiles[profile["id"]] = profile
+        return profile
+
+    def create_character(self, name, description="", system_prompt=None, icon="",
+                         disclaimer=None, capabilities=None, skills=None):
+        prof = {"id": "new_char", "name": name, "icon": icon,
+                "description": description, "system_prompt": system_prompt or "template",
+                "disclaimer": disclaimer, "capabilities": capabilities,
+                "skills": skills, "builtin": False}
+        self.profiles[prof["id"]] = prof
+        self.created.append(prof)
+        return prof
+
+
+def test_character_dialog_roomier_with_edit_buttons_and_fits_screen():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     pytest.importorskip("PySide6")
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
     from kairos.gui.dialogs import CharacterDialog
 
     app = QApplication.instance() or QApplication([])
-
-    class _Chars:
-        def get(self, cid):
-            return {"id": "c1", "name": "Demo", "icon": "", "description": "desc",
-                    "system_prompt": "prompt", "disclaimer": None,
-                    "capabilities": None, "skills": None, "builtin": False}
-
-        def active(self):
-            return self.get("c1")
-
-    class _Eng:
-        active_character = "c1"
-
-        def __init__(self):
-            self.characters = _Chars()
-
-        def list_characters(self):
-            return [self.characters.get("c1")]
-
-        def save_character(self, profile):
-            return profile
-
-    dlg = CharacterDialog(_Eng())
-    assert dlg.width() >= 1100 and dlg.height() >= 760
+    dlg = CharacterDialog(_CharEngine())
     assert not dlg.prompt_edit.isReadOnly()
     labels = [b.text() for b in dlg._edit_buttons]
     for expected in ("Undo", "Redo", "Cut", "Copy", "Paste", "Select All", "Clear"):
         assert expected in labels
+    # Secondary window controls: minimise/maximise/close.
+    flags = dlg.windowFlags()
+    assert flags & Qt.WindowMinMaxButtonsHint
+    assert flags & Qt.WindowCloseButtonHint
+    # Fitting to screen: never larger than available geometry.
+    dlg.show()
+    app.processEvents()
+    avail = app.primaryScreen().availableGeometry()
+    assert dlg.width() <= avail.width()
+    assert dlg.height() <= avail.height()
+    assert dlg.geometry().left() >= avail.left()
+    assert dlg.geometry().top() >= avail.top()
     dlg.desc_edit.setPlainText("new description")
     dlg._last_editor = dlg.desc_edit
     dlg._edit_action("select_all")
@@ -272,3 +304,49 @@ def test_character_dialog_roomier_with_edit_buttons():
     dlg.close()
     dlg.deleteLater()
     app.processEvents()
+
+
+def test_new_character_uses_full_editor_with_text_tools():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+    from kairos.gui.dialogs import CharacterDialog
+
+    app = QApplication.instance() or QApplication([])
+    eng = _CharEngine()
+    dlg = CharacterDialog(eng)
+    dlg._new()
+    assert dlg._creating and dlg._current_id is None
+    assert dlg.save_btn.text() == "Create"
+    assert dlg.desc_edit.isEnabled() and dlg.prompt_edit.isEnabled()
+    assert all(b.isEnabled() for b in dlg._edit_buttons)
+    dlg.name_edit.setText("Writer")
+    dlg.desc_edit.setPlainText("Writes crisp technical docs")
+    dlg.prompt_edit.setPlainText("You are a technical writer.")
+    dlg._last_editor = dlg.desc_edit
+    dlg._edit_action("clear")
+    assert dlg.desc_edit.toPlainText() == ""
+    dlg.desc_edit.setPlainText("Writes crisp technical docs")
+    dlg._save()
+    assert eng.created and eng.created[0]["name"] == "Writer"
+    assert eng.created[0]["description"] == "Writes crisp technical docs"
+    assert dlg.save_btn.text() == "Save"
+    dlg.close()
+    dlg.deleteLater()
+    app.processEvents()
+
+
+def test_all_secondary_dialogs_use_kairos_dialog_base():
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QDialog
+    from kairos.gui import dialogs, widgets
+    from kairos.gui.common import KairosDialog
+    import inspect
+    for mod in (dialogs, widgets):
+        found = 0
+        for name, obj in vars(mod).items():
+            if (inspect.isclass(obj) and issubclass(obj, QDialog)
+                    and obj.__module__ == mod.__name__):
+                found += 1
+                assert issubclass(obj, KairosDialog), name
+        assert found > 0
