@@ -169,7 +169,16 @@ DEFAULT_CONFIG = {
             "enabled": False,
             "api_url": "",
             "api_key": None,
-            "model": ""
+            "model": "",
+            "size": ""
+        },
+        "video": {
+            "enabled": False,
+            "api_url": "",
+            "api_key": None,
+            "model": "",
+            "size": "",
+            "seconds": 5
         }
     },
     "git": {

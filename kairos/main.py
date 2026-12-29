@@ -500,9 +500,14 @@ class KairosEngine:
             return {"total_calls": 0, "total_tokens": 0, "by_provider": [],
                     "by_model": [], "budgets": self.budget_status()}
 
-    def generate_image(self, prompt: str) -> str:
+    def generate_image(self, prompt: str, size: str = None) -> str:
         from kairos import imagegen
-        return imagegen.generate(prompt)
+        return imagegen.generate(prompt, size=size)
+
+    def generate_video(self, prompt: str, size: str = None,
+                       seconds: int = None) -> str:
+        from kairos import videogen
+        return videogen.generate(prompt, size=size, seconds=seconds)
 
     def set_mode(self, mode: str) -> str:
         """Persist the default chat mode (chat|plan|execute)."""
@@ -730,7 +735,17 @@ class KairosEngine:
         base = self.characters.active().get("system_prompt") or GENERAL_PROMPT
         parts = [base]
         if with_tools:
-            parts.append(build_tool_protocol(self.characters.capabilities()))
+            extra = []
+            try:
+                from kairos import imagegen, videogen
+                if imagegen.enabled():
+                    extra.append("generate_image")
+                if videogen.enabled():
+                    extra.append("generate_video")
+            except Exception:
+                pass
+            parts.append(build_tool_protocol(self.characters.capabilities(),
+                                             extra_tools=extra))
         try:
             index = self.skill_index()
         except Exception:
@@ -1545,22 +1560,25 @@ class KairosEngine:
                     )
                 return "\n".join(lines)
 
-            if not self.can("learn_web"):
-                self.require("learn_web")  # raises PermissionError
+            if call.name in ("learn_web", "scrape"):
+                if not self.can("learn_web"):
+                    self.require("learn_web")  # raises PermissionError
 
-            if call.name == "learn_web":
-                if not call.url:
-                    return "(no url provided)"
-                data = self.learn_from_page(call.url)
-                return f"Page: {data.get('title', call.url)}\n{data.get('summary', '')}"
+                if call.name == "learn_web":
+                    if not call.url:
+                        return "(no url provided)"
+                    data = self.learn_from_page(call.url)
+                    return f"Page: {data.get('title', call.url)}\n{data.get('summary', '')}"
 
-            if call.name == "scrape":
                 if not call.url:
                     return "(no url provided)"
                 data = self.scrape_page(call.url)
                 return f"Page: {data.get('title', call.url)}\n{(data.get('text') or '')[:6000]}"
 
-            # Fall back to the full toolkit (git, artifacts, browser, memory, plans).
+            # Fall back to the full toolkit (image/video generation, git,
+            # artifacts, browser, memory, plans). Capability gates live in
+            # toolkit.execute, so tools like generate_image work even when the
+            # active character lacks unrelated web capabilities.
             from kairos import toolkit
             return toolkit.execute(self, call.name, call.args)
         except PermissionError as e:

@@ -650,9 +650,16 @@ transport, and a portable signed installer.
   `connectors.*.enabled`).
 
 ### Wave 3 (media & channels)
-- **Image generation** — OpenAI-compatible images endpoint via httpx
+- **Image generation** - OpenAI-compatible images endpoint via httpx
   (`kairos/imagegen.py`; tool `generate_image`; Telegram `/image`; config
-  `agent.image`). Disabled until enabled + an API key is set.
+  `agent.image`). Supports Seedream-style endpoints (model-aware default size
+  `2K`, configurable via `agent.image.size`). Disabled until enabled + an API
+  key is set.
+- **Video generation** - Hosted text-to-video endpoints via httpx
+  (`kairos/videogen.py`; tool `generate_video`; config `agent.video`). Supports
+  OpenAI-style `/videos` jobs, BytePlus/Ark Seedance
+  `/contents/generations/tasks` and synchronous JSON gateways. Configure in
+  Agent Settings; key stored in the OS keyring as `video_api_key`.
 - **Browser automation** — headless Chromium render/screenshot
   (`kairos/browser.py`; tools `browser_fetch`, `browser_screenshot`). Requires
   `python -m playwright install chromium` once.

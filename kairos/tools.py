@@ -37,18 +37,43 @@ _PROTOCOL_NONE = (
 )
 
 
-def build_tool_protocol(allowed_caps=None) -> str:
-    """Return the tool protocol, restricted to the character's capabilities."""
+_MEDIA_TOOL_EXAMPLES = {
+    "generate_image": "<generate_image>detailed image description</generate_image>",
+    "generate_video": "<generate_video>detailed video description</generate_video>",
+}
+
+
+def build_tool_protocol(allowed_caps=None, extra_tools=None) -> str:
+    """Return the tool protocol, restricted to the character's capabilities.
+
+    ``extra_tools`` lists optional configured tools (``generate_image`` /
+    ``generate_video``) that should be advertised to the model.
+    """
     tools = []
     if allowed_caps is None or "web_search" in allowed_caps:
         tools.append("<web_search><query>your search query</query></web_search>")
     if allowed_caps is None or "learn_web" in allowed_caps:
         tools.append("<learn_web><url>https://example.com/page</url></learn_web>")
         tools.append("<scrape><url>https://example.com/page</url></scrape>")
+    media = []
+    for name in (extra_tools or []):
+        ex = _MEDIA_TOOL_EXAMPLES.get(str(name))
+        if ex and ex not in tools:
+            tools.append(ex)
+            media.append(name)
     if not tools:
         return _PROTOCOL_NONE
+    head = _PROTOCOL_HEAD
+    if media:
+        head += (
+            " When the user asks you to generate, create or draw a media file "
+            "(such as a picture, photo or image), you MUST use the "
+            "generate_image tool block below. Never answer with SVG markup, "
+            "HTML, code or a written description instead of calling the tool. "
+            "Likewise use generate_video for video requests."
+        )
     return (
-        f"{_PROTOCOL_HEAD}\n\n{_PROTOCOL_OVERRIDE}\n\nAvailable now:\n  "
+        f"{head}\n\n{_PROTOCOL_OVERRIDE}\n\nAvailable now:\n  "
         + "\n  ".join(tools)
     )
 
@@ -66,6 +91,10 @@ class ToolCall:
     def url(self) -> str:
         return (self.args.get("url") or "").strip()
 
+    @property
+    def prompt(self) -> str:
+        return str(self.args.get("prompt") or "").strip()
+
 
 _NAME_ALIASES = {
     "search": "web_search",
@@ -77,7 +106,18 @@ _NAME_ALIASES = {
     "scrape": "scrape",
     "scrape_page": "scrape",
     "fetch": "scrape",
+    "generate_image": "generate_image",
+    "generateimage": "generate_image",
+    "image_generation": "generate_image",
+    "imagegen": "generate_image",
+    "create_image": "generate_image",
+    "generate_video": "generate_video",
+    "generatevideo": "generate_video",
+    "video_generation": "generate_video",
+    "videogen": "generate_video",
+    "create_video": "generate_video",
 }
+_PROMPT_TOOLS = {"generate_image", "generate_video"}
 
 _RE_SEARCH = re.compile(
     r"<web_search>\s*(?:<query>\s*(.*?)\s*</query>|(.*?))\s*</web_search>",
@@ -91,15 +131,25 @@ _RE_SCRAPE = re.compile(
     r"<scrape>\s*(?:<url>\s*(.*?)\s*</url>|(.*?))\s*</scrape>",
     re.I | re.S,
 )
+_RE_IMAGE = re.compile(
+    r"<generate_image>\s*(?:<prompt>\s*(.*?)\s*</prompt>|(.*?))\s*</generate_image>",
+    re.I | re.S,
+)
+_RE_VIDEO = re.compile(
+    r"<generate_video>\s*(?:<prompt>\s*(.*?)\s*</prompt>|(.*?))\s*</generate_video>",
+    re.I | re.S,
+)
 _RE_GENERIC = re.compile(r"<tool\s+name=[\"']([A-Za-z_]+)[\"'][^>]*>(.*?)</tool>", re.I | re.S)
 _RE_JSON = re.compile(r"\{[^{}]*\}", re.S)
 _RE_FUNC = re.compile(
-    r"\b(web_search|websearch|learn_web|learn|scrape|fetch|search)\s*"
+    r"\b(web_search|websearch|learn_web|learn|scrape|fetch|search|"
+    r"generate_image|generateimage|create_image|generate_video|"
+    r"generatevideo|create_video)\s*"
     r"\(\s*[\"']?([^\"'()]*?)[\"']?\s*\)",
     re.I,
 )
 _RE_JSON_KEY = re.compile(r"[\"'](?:tool|action|name)[\"']\s*:", re.I)
-_RE_INNER = re.compile(r"<(query|url)>\s*(.*?)\s*</\1>", re.I | re.S)
+_RE_INNER = re.compile(r"<(query|url|prompt)>\s*(.*?)\s*</\1>", re.I | re.S)
 
 
 def _call_from_name(name: str, arg: str):
@@ -109,6 +159,8 @@ def _call_from_name(name: str, arg: str):
     arg = (arg or "").strip()
     if key == "web_search":
         return ToolCall(key, {"query": arg})
+    if key in _PROMPT_TOOLS:
+        return ToolCall(key, {"prompt": arg})
     return ToolCall(key, {"url": arg})
 
 
@@ -130,27 +182,37 @@ def parse_tool_calls(text: str):
                 m.group(2) if m.lastindex and m.lastindex >= 2 else ""
             )
             arg = (arg or "").strip()
-            calls.append(ToolCall(name, {"query": arg} if name == "web_search" else {"url": arg}))
-            spans.append(m.span())
+            call = _call_from_name(name, arg)
+            if call:
+                calls.append(call)
+                spans.append(m.span())
 
     _collect(_RE_SEARCH, "web_search")
     _collect(_RE_LEARN, "learn_web")
     _collect(_RE_SCRAPE, "scrape")
+    _collect(_RE_IMAGE, "generate_image")
+    _collect(_RE_VIDEO, "generate_video")
 
     for m in _RE_GENERIC.finditer(text):
         name = m.group(1)
         inner = m.group(2)
-        call = _call_from_name(name, _inner_arg(inner))
-        if not call:
-            # Generic advanced form: <tool name="git_status">{"...": ...}</tool>
-            args = {}
-            mj = _RE_JSON.search(inner or "")
-            if mj:
-                try:
-                    args = json.loads(mj.group(0))
-                except Exception:
-                    args = {}
-            call = ToolCall(name, args if isinstance(args, dict) else {})
+        args = {}
+        mj = _RE_JSON.search(inner or "")
+        if mj and (inner or "").lstrip().startswith("{"):
+            try:
+                parsed = json.loads(mj.group(0))
+                if isinstance(parsed, dict):
+                    args = parsed
+            except Exception:
+                args = {}
+        if args:
+            canonical = _NAME_ALIASES.get((name or "").strip().lower(), name)
+            call = ToolCall(canonical, args)
+        else:
+            call = _call_from_name(name, _inner_arg(inner))
+            if not call:
+                # Generic advanced form: <tool name="git_status">{}</tool>
+                call = ToolCall(name, {})
         calls.append(call)
         spans.append(m.span())
 
@@ -171,7 +233,7 @@ def parse_tool_calls(text: str):
     # Function-call style: web_search("cats") / learn_web("https://...")
     for m in _RE_FUNC.finditer(text):
         call = _call_from_name(m.group(1), m.group(2))
-        if call and (call.query or call.url):
+        if call and (call.query or call.url or call.prompt):
             calls.append(call)
             spans.append(m.span())
 
@@ -206,8 +268,10 @@ def _remove_spans(text: str, spans):
 # Used by the streaming path to avoid showing raw tool markup to the user.
 _TOOL_MARKERS = (
     "<web_search", "<learn_web", "<scrape", "<tool",
+    "<generate_image", "<generate_video",
     '{"tool"', '{"action"', '{"name"',
     "web_search(", "learn_web(", "scrape(",
+    "generate_image(", "generate_video(",
 )
 
 
@@ -242,7 +306,8 @@ def strip_tool_markup(text: str) -> str:
     if not text:
         return ""
     text = re.sub(
-        r"</?(?:web_search|learn_web|scrape|query|url|tool)\b[^>]*>",
+        r"</?(?:web_search|learn_web|scrape|query|url|tool|"
+        r"generate_image|generate_video|prompt)\b[^>]*>",
         "",
         text,
         flags=re.I,
@@ -256,6 +321,11 @@ def format_tool_results(results) -> str:
     for call, output in results:
         if call.name == "web_search":
             blocks.append(f"<web_search query=\"{call.query}\">\n{output}\n</web_search>")
-        else:
+        elif call.name in _PROMPT_TOOLS:
+            blocks.append(f"<{call.name} prompt=\"{call.prompt}\">\n{output}\n</{call.name}>")
+        elif call.name in ("learn_web", "scrape"):
             blocks.append(f"<{call.name} url=\"{call.url}\">\n{output}\n</{call.name}>")
+        else:
+            blocks.append(f"<tool name=\"{call.name}\">"
+                          f"{json.dumps(call.args or {})}</tool>\n{output}\n</tool>")
     return "\n".join(blocks)

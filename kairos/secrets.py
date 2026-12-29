@@ -24,6 +24,7 @@ KEYRING_KEYS = (
     "notion_token",
     "google_token",
     "image_api_key",
+    "video_api_key",
     "discord_token",
 )
 
@@ -79,6 +80,7 @@ def scrub_config(cfg: dict) -> dict:
 
     _take(_section(cfg, "discord"), "token", "discord_token", found)
     _take(_section(_section(cfg, "agent"), "image"), "api_key", "image_api_key", found)
+    _take(_section(_section(cfg, "agent"), "video"), "api_key", "video_api_key", found)
     return found
 
 
@@ -114,6 +116,7 @@ def hydrate_config(cfg: dict, getter):
 
     fill(_section(cfg, "discord"), "token", "discord_token")
     fill(_section(_section(cfg, "agent"), "image"), "api_key", "image_api_key")
+    fill(_section(_section(cfg, "agent"), "video"), "api_key", "video_api_key")
 
 
 def has_plaintext(cfg: dict) -> bool:

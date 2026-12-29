@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                                QMessageBox, QToolBar, QGroupBox, QFrame,
                                QGridLayout, QComboBox, QTreeWidget, QTreeWidgetItem,
                                QScrollArea, QMenu, QTabWidget)
-from PySide6.QtCore import Qt, Signal, QThread, QSize, QTimer, QBuffer, QByteArray, QIODevice, QObject
+from PySide6.QtCore import (Qt, Signal, QThread, QSize, QTimer, QBuffer,
+                            QByteArray, QIODevice, QObject, QEvent)
 from PySide6.QtGui import QAction, QFont, QColor, QPalette, QIcon, QTextCursor, QPixmap
 
 try:
@@ -825,10 +826,97 @@ class CharacterDialog(QDialog):
         self.engine = engine
         self.setWindowTitle("Agent Characters")
         self.setStyleSheet(_dialog_style())
-        self.resize(900, 640)
+        self.setMinimumSize(960, 640)
+        self.resize(1220, 840)
         self._current_id = None
+        self._last_editor = None
+        self._edit_buttons = []
         self.build_ui()
         self.refresh_list()
+
+    # ---- text-editing helpers ----
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.FocusIn and obj in getattr(self, "_editors", []):
+            self._last_editor = obj
+            self._update_edit_target_label()
+        return super().eventFilter(obj, event)
+
+    def _track_editor(self, widget):
+        if not hasattr(self, "_editors"):
+            self._editors = []
+        if widget not in self._editors:
+            self._editors.append(widget)
+            widget.installEventFilter(self)
+
+    def _update_edit_target_label(self):
+        try:
+            target = self._edit_target()
+            labels = {self.desc_edit: "Description",
+                      self.prompt_edit: "System prompt",
+                      self.disclaimer_edit: "Disclaimer",
+                      self.name_edit: "Name", self.icon_edit: "Icon",
+                      self.skills_edit: "Allowed skills"}
+            self.edit_target_label.setText(
+                f"Editing: {labels.get(target, 'System prompt')}")
+        except Exception:
+            pass
+
+    def _edit_target(self):
+        w = QApplication.focusWidget()
+        editors = getattr(self, "_editors", [])
+        if w in editors and w.isEnabled():
+            return w
+        if self._last_editor in editors and self._last_editor.isEnabled():
+            return self._last_editor
+        return self.prompt_edit
+
+    def _edit_action(self, action):
+        target = self._edit_target()
+        if target is None or not target.isEnabled():
+            return
+        try:
+            if action == "undo":
+                target.undo()
+            elif action == "redo":
+                target.redo()
+            elif action == "cut":
+                target.cut()
+            elif action == "copy":
+                target.copy()
+            elif action == "paste":
+                target.paste()
+            elif action == "select_all":
+                target.selectAll()
+            elif action == "clear":
+                target.clear()
+        except Exception:
+            pass
+        target.setFocus()
+
+    def _build_edit_toolbar(self):
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        self.edit_target_label = QLabel("Editing: System prompt")
+        self.edit_target_label.setStyleSheet(
+            f"color: {TEXT_GREY}; font-family: 'Segoe UI', sans-serif;")
+        row.addWidget(QLabel("Text tools:"))
+        specs = (
+            ("Undo", "undo", "Ctrl+Z"), ("Redo", "redo", "Ctrl+Y"),
+            ("Cut", "cut", "Ctrl+X"), ("Copy", "copy", "Ctrl+C"),
+            ("Paste", "paste", "Ctrl+V"), ("Select All", "select_all", "Ctrl+A"),
+            ("Clear", "clear", ""),
+        )
+        for label, op, shortcut in specs:
+            btn = QPushButton(label)
+            btn.setFocusPolicy(Qt.NoFocus)  # keep focus in the text editor
+            btn.setAutoDefault(False)
+            btn.setToolTip(f"{label} ({shortcut})" if shortcut else label)
+            btn.clicked.connect(lambda _checked=False, o=op: self._edit_action(o))
+            row.addWidget(btn)
+            self._edit_buttons.append(btn)
+        row.addStretch()
+        row.addWidget(self.edit_target_label)
+        return row
 
     def build_ui(self):
         layout = QHBoxLayout(self)
@@ -863,11 +951,23 @@ class CharacterDialog(QDialog):
 
         form = QFormLayout()
         self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("Character name")
         self.icon_edit = QLineEdit()
         self.icon_edit.setMaxLength(4)
-        self.desc_edit = QLineEdit()
-        form.addRow("Name:", self.name_edit)
-        form.addRow("Icon:", self.icon_edit)
+        self.icon_edit.setPlaceholderText("Emoji / short icon")
+        label_row = QHBoxLayout()
+        label_row.addWidget(QLabel("Name:"))
+        label_row.addWidget(self.name_edit, 2)
+        label_row.addWidget(QLabel("Icon:"))
+        label_row.addWidget(self.icon_edit, 1)
+        # Keep a QFormLayout for compatibility with the rest of the panel.
+        form.addRow(label_row)
+        self.desc_edit = QTextEdit()
+        self.desc_edit.setAcceptRichText(False)
+        self.desc_edit.setPlaceholderText(
+            "Describe the character's role, expertise and behavior\u2026")
+        self.desc_edit.setMinimumHeight(96)
+        self.desc_edit.setMaximumHeight(160)
         form.addRow("Description:", self.desc_edit)
         right_layout.addLayout(form)
 
@@ -876,14 +976,24 @@ class CharacterDialog(QDialog):
         self.builtin_label.setWordWrap(True)
         right_layout.addWidget(self.builtin_label)
 
+        right_layout.addLayout(self._build_edit_toolbar())
+
         right_layout.addWidget(QLabel("System prompt:"))
         self.prompt_edit = QTextEdit()
+        self.prompt_edit.setAcceptRichText(False)
         self.prompt_edit.setFont(QFont("Consolas", 10))
-        right_layout.addWidget(self.prompt_edit, 3)
+        self.prompt_edit.setMinimumHeight(220)
+        right_layout.addWidget(self.prompt_edit, 1)
 
         right_layout.addWidget(QLabel("Disclaimer (shown on switch, optional):"))
         self.disclaimer_edit = QLineEdit()
+        self.disclaimer_edit.setPlaceholderText("Optional notice shown when switching to this character")
         right_layout.addWidget(self.disclaimer_edit)
+
+        # Track all editable fields so the text tools act on whichever has focus.
+        for w in (self.name_edit, self.icon_edit, self.desc_edit,
+                  self.prompt_edit, self.disclaimer_edit):
+            self._track_editor(w)
 
         self.all_caps_check = QCheckBox("All tools (no restriction)")
         self.all_caps_check.toggled.connect(self._toggle_all_caps)
@@ -900,6 +1010,8 @@ class CharacterDialog(QDialog):
 
         right_layout.addWidget(QLabel("Allowed skills (comma-separated; blank = all):"))
         self.skills_edit = QLineEdit()
+        self.skills_edit.setPlaceholderText("e.g. web-summary, report-writer (blank = all skills)")
+        self._track_editor(self.skills_edit)
         right_layout.addWidget(self.skills_edit)
 
         btn_row = QHBoxLayout()
@@ -961,7 +1073,7 @@ class CharacterDialog(QDialog):
         builtin = bool(prof.get("builtin"))
         self.name_edit.setText(prof.get("name", ""))
         self.icon_edit.setText(prof.get("icon", "") or "")
-        self.desc_edit.setText(prof.get("description", "") or "")
+        self.desc_edit.setPlainText(prof.get("description", "") or "")
         self.prompt_edit.setPlainText(prof.get("system_prompt", "") or "")
         self.disclaimer_edit.setText(prof.get("disclaimer") or "")
 
@@ -985,6 +1097,11 @@ class CharacterDialog(QDialog):
         for w in (self.name_edit, self.icon_edit, self.desc_edit, self.prompt_edit,
                   self.disclaimer_edit, self.all_caps_check, self.skills_edit):
             w.setEnabled(not builtin)
+        for btn in self._edit_buttons:
+            btn.setEnabled(not builtin)
+        if not builtin:
+            self._last_editor = self.prompt_edit
+        self._update_edit_target_label()
         for chk in self.cap_checks.values():
             chk.setEnabled(not builtin and not self.all_caps_check.isChecked())
         self.save_btn.setEnabled(not builtin)
@@ -1009,7 +1126,7 @@ class CharacterDialog(QDialog):
             "id": self._current_id,
             "name": self.name_edit.text().strip(),
             "icon": self.icon_edit.text().strip(),
-            "description": self.desc_edit.text().strip(),
+            "description": self.desc_edit.toPlainText().strip(),
             "system_prompt": self.prompt_edit.toPlainText().strip(),
             "disclaimer": self.disclaimer_edit.text().strip() or None,
             "capabilities": caps,
@@ -2266,11 +2383,39 @@ class AgentSettingsDialog(QDialog):
         icfg = agent.get("image", {}) or {}
         self.img_enabled = QCheckBox("Enabled"); self.img_enabled.setChecked(bool(icfg.get("enabled")))
         self.img_url = QLineEdit(icfg.get("api_url", ""))
+        self.img_url.setPlaceholderText(
+            "e.g. https://ark.ap-southeast.bytepluses.com/api/v3/images/generations")
         self.img_model = QLineEdit(icfg.get("model", ""))
-        self.img_key = QLineEdit(); self.img_key.setEchoMode(QLineEdit.Password); self.img_key.setPlaceholderText("API key")
+        self.img_model.setPlaceholderText("e.g. dola-seedream-5-5-261028 or seedream-5-5")
+        self.img_size = QLineEdit(icfg.get("size", ""))
+        self.img_size.setPlaceholderText("Optional; blank = 2K for Seedream, 1024x1024 otherwise")
+        self.img_key = QLineEdit(); self.img_key.setEchoMode(QLineEdit.Password)
+        self.img_key.setPlaceholderText("API key (stored in OS keyring; blank = keep current)")
         inf.addRow(self.img_enabled); inf.addRow("API URL:", self.img_url)
-        inf.addRow("Model:", self.img_model); inf.addRow("API key:", self.img_key)
+        inf.addRow("Model:", self.img_model); inf.addRow("Size:", self.img_size)
+        inf.addRow("API key:", self.img_key)
         layout.addWidget(img)
+
+        vid = QGroupBox("Video generation")
+        vf = QFormLayout(vid)
+        vcfg = agent.get("video", {}) or {}
+        self.vid_enabled = QCheckBox("Enabled"); self.vid_enabled.setChecked(bool(vcfg.get("enabled")))
+        self.vid_url = QLineEdit(vcfg.get("api_url", ""))
+        self.vid_url.setPlaceholderText(
+            "e.g. https://api.openai.com/v1/videos or .../api/v3/contents/generations/tasks")
+        self.vid_model = QLineEdit(vcfg.get("model", ""))
+        self.vid_model.setPlaceholderText("e.g. sora-2 or a Seedance model id")
+        self.vid_size = QLineEdit(str(vcfg.get("size", "") or ""))
+        self.vid_size.setPlaceholderText("Optional; blank = 1280x720")
+        self.vid_seconds = QLineEdit(str(vcfg.get("seconds", 5) or 5))
+        self.vid_seconds.setPlaceholderText("Duration in seconds (e.g. 5)")
+        self.vid_key = QLineEdit(); self.vid_key.setEchoMode(QLineEdit.Password)
+        self.vid_key.setPlaceholderText("API key (stored in OS keyring; blank = keep current)")
+        vf.addRow(self.vid_enabled); vf.addRow("API URL:", self.vid_url)
+        vf.addRow("Model:", self.vid_model); vf.addRow("Size:", self.vid_size)
+        vf.addRow("Duration (seconds):", self.vid_seconds)
+        vf.addRow("API key:", self.vid_key)
+        layout.addWidget(vid)
 
         disc = QGroupBox("Discord")
         df = QFormLayout(disc)
@@ -2320,6 +2465,10 @@ class AgentSettingsDialog(QDialog):
         except ValueError:
             budget = 0
         try:
+            video_seconds = max(1, int(float(self.vid_seconds.text() or 5)))
+        except ValueError:
+            video_seconds = 5
+        try:
             servers = _json.loads(self.mcp_edit.toPlainText() or "{}")
         except Exception as e:
             QMessageBox.warning(self, "Kairos", f"MCP servers JSON invalid: {e}")
@@ -2358,7 +2507,15 @@ class AgentSettingsDialog(QDialog):
             a["image"]["enabled"] = self.img_enabled.isChecked()
             a["image"]["api_url"] = self.img_url.text().strip()
             a["image"]["model"] = self.img_model.text().strip()
+            a["image"]["size"] = self.img_size.text().strip()
             a["image"]["api_key"] = None
+            a.setdefault("video", {})
+            a["video"]["enabled"] = self.vid_enabled.isChecked()
+            a["video"]["api_url"] = self.vid_url.text().strip()
+            a["video"]["model"] = self.vid_model.text().strip()
+            a["video"]["size"] = self.vid_size.text().strip()
+            a["video"]["seconds"] = video_seconds
+            a["video"]["api_key"] = None
             c.setdefault("mcp", {})["enabled"] = self.mcp_enabled.isChecked()
             c["mcp"]["servers"] = servers
             srv = c["mcp"].setdefault("server", {})
@@ -2379,7 +2536,7 @@ class AgentSettingsDialog(QDialog):
         self.engine.config = _merge_save(_apply)
         for entry, edit in (("github_token", self.gh_token), ("notion_token", self.nt_token),
                             ("google_token", self.go_token), ("image_api_key", self.img_key),
-                            ("discord_token", self.dc_token)):
+                            ("video_api_key", self.vid_key), ("discord_token", self.dc_token)):
             val = edit.text().strip()
             if val:
                 try:

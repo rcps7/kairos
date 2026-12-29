@@ -79,8 +79,14 @@ TOOL_SCHEMAS = [
         {"repo": {"type": "string"}, "number": {"type": "integer"}}, ["repo", "number"]),
     _fn("notion_search", "Search Notion pages/databases.",
         {"query": {"type": "string"}}, ["query"]),
-    _fn("generate_image", "Generate an image from a prompt and save it.",
-        {"prompt": {"type": "string"}}, ["prompt"]),
+    _fn("generate_image", "Generate an image from a text prompt with the configured "
+        "image generation model and save it as an image file. Use this (never SVG "
+        "or code) whenever the user asks to generate, create or draw a picture/photo.",
+        {"prompt": {"type": "string"}, "size": {"type": "string"}}, ["prompt"]),
+    _fn("generate_video", "Generate a video from a text prompt with the configured "
+        "video generation model and save it as an MP4 file.",
+        {"prompt": {"type": "string"}, "size": {"type": "string"},
+         "seconds": {"type": "integer"}}, ["prompt"]),
     _fn("browser_fetch", "Render a web page in a headless browser and return its text.",
         {"url": {"type": "string"}}, ["url"]),
     _fn("browser_screenshot", "Screenshot a web page and save it.",
@@ -178,6 +184,7 @@ _CAP = {
     "github_get_issue": None,
     "notion_search": None,
     "generate_image": None,
+    "generate_video": None,
     "browser_fetch": "learn_web",
     "browser_screenshot": "learn_web",
     "browser_action": "learn_web",
@@ -294,11 +301,28 @@ def capability_for(name: str):
     return _CAP.get(name)
 
 
+def _media_tool_configured(engine, kind: str) -> bool:
+    """True when image/video generation is enabled + has an endpoint."""
+    try:
+        cfg = getattr(engine, "config", None)
+        if cfg is None:
+            cfg = _config.load_config() if _config is not None else {}
+        mcfg = ((cfg.get("agent", {}) or {}).get(kind, {}) or {})
+        return bool(mcfg.get("enabled")) and bool(mcfg.get("api_url"))
+    except Exception:
+        return False
+
+
 def available_tools(engine) -> list:
     out = []
     for t in TOOL_SCHEMAS:
-        cap = _CAP.get(t["function"]["name"])
+        name = t["function"]["name"]
+        cap = _CAP.get(name)
         try:
+            if name == "generate_image" and not _media_tool_configured(engine, "image"):
+                continue
+            if name == "generate_video" and not _media_tool_configured(engine, "video"):
+                continue
             if cap is None or engine.can(cap):
                 out.append(t)
         except Exception:
@@ -411,7 +435,15 @@ def execute(engine, name: str, args: dict) -> str:
         return res.get("result") or ("ok" if res.get("ok") else "failed")
     if name == "generate_image":
         from kairos import imagegen
-        return "Image saved: " + imagegen.generate(args.get("prompt", ""))
+        path = imagegen.generate(args.get("prompt", ""),
+                                 size=args.get("size") or None)
+        return "Image saved: " + path
+    if name == "generate_video":
+        from kairos import videogen
+        path = videogen.generate(args.get("prompt", ""),
+                                 size=args.get("size") or None,
+                                 seconds=args.get("seconds") or None)
+        return "Video saved: " + path
     if name == "browser_fetch":
         from kairos import browser
         return browser.fetch_text(args.get("url", ""))
