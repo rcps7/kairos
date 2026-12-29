@@ -58,7 +58,10 @@ def sanitize_filename(name: str, max_len: int = 180) -> str:
 
 def sanitize_component(name: str, max_len: int = 64) -> str:
     """Safe single path component for project/session folders."""
-    return re.sub(r"[^A-Za-z0-9._-]", "_", sanitize_text(name, max_len)) or "x"
+    out = re.sub(r"[^A-Za-z0-9._-]", "_", sanitize_text(name, max_len)).strip(" .")
+    if out in ("", ".", ".."):
+        out = "x"
+    return out[:max_len]
 
 
 # ---------------------------------------------------------------------------
@@ -72,6 +75,11 @@ class RateLimiter:
     def allow(self, key: str, limit: int, window_seconds: float) -> bool:
         now = time.time()
         with self._lock:
+            if len(self._hits) > 4096:
+                stale = [k for k, dq in self._hits.items()
+                         if not dq or now - dq[-1] > max(60.0, window_seconds)]
+                for k in stale:
+                    self._hits.pop(k, None)
             dq = self._hits.setdefault(key, deque())
             while dq and now - dq[0] > window_seconds:
                 dq.popleft()
@@ -107,18 +115,37 @@ def classify_host(host: str):
 
 def validate_target(host: str, allow_private: bool = False, allow_loopback: bool = False):
     """Raise ValueError if the host is not an allowed connection target."""
-    kind, _ = classify_host(host)
-    if kind == "invalid":
-        raise ValueError("Invalid target host.")
-    if kind == "loopback":
-        if not allow_loopback:
-            raise ValueError("Blocked target (loopback).")
-    elif kind == "linklocal":
-        raise ValueError("Blocked target (link-local).")
-    elif kind == "metadata":
-        raise ValueError("Blocked target (cloud metadata).")
-    elif kind == "private" and not allow_private:
-        raise ValueError("Private/LAN target blocked; enable 'allow_private_targets'.")
+    import socket
+    host = (host or "").strip().strip("[]")
+    kind, ip = classify_host(host)
+    candidates = [(kind, ip)]
+    if kind == "hostname":
+        if not host:
+            raise ValueError("Invalid target host.")
+        try:
+            infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            raise ValueError(f"Could not resolve target host: {exc}") from exc
+        resolved = []
+        for info in infos:
+            addr = str(info[4][0]).split("%", 1)[0]
+            if addr not in resolved:
+                resolved.append(addr)
+        if not resolved:
+            raise ValueError("Target host resolved to no address.")
+        candidates = [classify_host(addr) for addr in resolved]
+    for kind, _ in candidates:
+        if kind == "invalid":
+            raise ValueError("Invalid target host.")
+        if kind == "loopback":
+            if not allow_loopback:
+                raise ValueError("Blocked target (loopback).")
+        elif kind == "linklocal":
+            raise ValueError("Blocked target (link-local).")
+        elif kind == "metadata":
+            raise ValueError("Blocked target (cloud metadata).")
+        elif kind == "private" and not allow_private:
+            raise ValueError("Private/LAN target blocked; enable 'allow_private_targets'.")
     return True
 
 

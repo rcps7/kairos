@@ -211,6 +211,7 @@ class RemoteServer:
         self._replies = {}
         self._nonce_lock = threading.Lock()
         self._failures = collections.defaultdict(collections.deque)
+        self._failures_lock = threading.Lock()
         self._conns = threading.BoundedSemaphore(MAX_CONNECTIONS)
         self._server = None
         self._thread = None
@@ -351,17 +352,21 @@ class RemoteServer:
 
     # -- request handling ------------------------------------------------
     def _rate_limited(self, ip) -> bool:
-        q = self._failures[ip]
         now = self.clock()
-        while q and now - q[0] > 60:
-            q.popleft()
-        if not q:
-            self._failures.pop(ip, None)
-            return False
-        return len(q) >= MAX_FAILURES
+        with self._failures_lock:
+            q = self._failures.get(ip)
+            if q is None:
+                return False
+            while q and now - q[0] > 60:
+                q.popleft()
+            if not q:
+                self._failures.pop(ip, None)
+                return False
+            return len(q) >= MAX_FAILURES
 
     def _fail(self, ip, code=401, msg="unauthorized"):
-        self._failures[ip].append(self.clock())
+        with self._failures_lock:
+            self._failures[ip].append(self.clock())
         return code, {"error": msg}
 
     def _claim_nonce(self, nonce: bytes):
@@ -409,6 +414,8 @@ class RemoteServer:
             return self._fail(ip, 401, "stale request (check the clocks)")
         try:
             req = json.loads(open_sealed(self.key, nonce, ct, req_aad(ts)).decode("utf-8"))
+            if not isinstance(req, dict):
+                raise ValueError("request payload must be an object")
         except Exception:
             self._record_audit("", False, "unauthorized", ip, self.clock() - started)
             return self._fail(ip)
@@ -468,9 +475,13 @@ class RemoteServer:
                 raise ValueError("prompt is required")
             return str(self.engine.chat(prompt))[:MAX_RESULT]
         if op == "submit":
-            mode = str(args.get("mode") or "").lower()
-            if mode in ("plan", "execute"):
-                self._require("allow_plan" if mode == "plan" else "allow_execute")
+            mode = str(args.get("mode") or "chat").strip().lower()
+            if mode not in ("chat", "plan", "execute"):
+                raise ValueError(f"unknown mode '{mode}'")
+            if mode == "plan":
+                self._require("allow_plan")
+            elif mode == "execute":
+                self._require("allow_execute")
             else:
                 self._require("allow_chat")
             return self.submit(str(args.get("prompt") or ""), mode)
@@ -746,9 +757,23 @@ class RemoteServer:
 
     @staticmethod
     def _validate_media_url(url: str):
-        parsed = urlparse(url)
+        parsed = urlparse(str(url or "").strip())
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise ValueError("media URL must be http(s)")
+        if parsed.username or parsed.password:
+            raise ValueError("media URL must not contain credentials")
+        host = (parsed.hostname or "").lower().strip(".")
+        if (not host or host == "localhost" or host.endswith(".localhost")
+                or host in ("169.254.169.254", "metadata.google.internal")):
+            raise ValueError("media URL targets a blocked host")
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None
+        if ip is not None and (ip.is_loopback or ip.is_private or ip.is_link_local
+                               or ip.is_reserved or ip.is_unspecified
+                               or ip.is_multicast):
+            raise ValueError("media URL targets a private/blocked address")
         return url
 
     def media_download(self, url: str, fmt: str = "mp4") -> dict:

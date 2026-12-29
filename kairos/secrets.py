@@ -81,6 +81,13 @@ def scrub_config(cfg: dict) -> dict:
     _take(_section(cfg, "discord"), "token", "discord_token", found)
     _take(_section(_section(cfg, "agent"), "image"), "api_key", "image_api_key", found)
     _take(_section(_section(cfg, "agent"), "video"), "api_key", "video_api_key", found)
+    for sname, scfg in ((cfg.get("mcp", {}) or {}).get("servers") or {}).items():
+        if not isinstance(scfg, dict):
+            continue
+        env = scfg.get("env")
+        if isinstance(env, dict):
+            for key in list(env.keys()):
+                _take(env, key, f"mcp_env_{sname}_{key}", found)
     return found
 
 
@@ -117,6 +124,13 @@ def hydrate_config(cfg: dict, getter):
     fill(_section(cfg, "discord"), "token", "discord_token")
     fill(_section(_section(cfg, "agent"), "image"), "api_key", "image_api_key")
     fill(_section(_section(cfg, "agent"), "video"), "api_key", "video_api_key")
+    for sname, scfg in ((cfg.get("mcp", {}) or {}).get("servers") or {}).items():
+        if not isinstance(scfg, dict):
+            continue
+        env = scfg.get("env")
+        if isinstance(env, dict):
+            for key in list(env.keys()):
+                fill(env, key, f"mcp_env_{sname}_{key}")
 
 
 def has_plaintext(cfg: dict) -> bool:
@@ -129,4 +143,14 @@ def redact_config(cfg: dict) -> dict:
     """Return a deep copy with every secret nulled (safe for display/logging)."""
     safe = copy.deepcopy(cfg)
     scrub_config(safe)
+    try:
+        from kairos import safety
+        for scfg in ((safe.get("mcp", {}) or {}).get("servers") or {}).values():
+            if isinstance(scfg, dict) and isinstance(scfg.get("args"), list):
+                scfg["args"] = [
+                    safety.redact_secrets(a) if isinstance(a, str) else a
+                    for a in scfg["args"]
+                ]
+    except Exception:
+        pass
     return safe

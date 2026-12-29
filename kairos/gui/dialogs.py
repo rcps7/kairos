@@ -223,7 +223,10 @@ class StorageDialog(KairosDialog):
             return
         self.engine.config = _merge_save(lambda c: c.__setitem__("storage_root", path))
         try:
-            self.engine.reload_characters()
+            if hasattr(self.engine, "reload_storage"):
+                self.engine.reload_storage()
+            else:
+                self.engine.reload_characters()
         except Exception:
             pass
         QMessageBox.information(self, "Kairos", f"Storage set to {path}")
@@ -1372,19 +1375,21 @@ class PendingDialog(KairosDialog):
         import json
         pid = self._current_id()
         if not pid:
-            return
+            return True
         try:
             data = json.loads(self.editor.toPlainText())
         except Exception as e:
             QMessageBox.warning(self, "Kairos", f"Invalid JSON: {e}")
-            return
+            return False
         self.engine.update_pending_graph(pid, data)
+        return True
 
     def _approve(self):
         pid = self._current_id()
         if not pid:
             return
-        self._save_edits()
+        if not self._save_edits():
+            return
         if self.engine.approve_pending_graph(pid):
             self.refresh()
 
@@ -1396,7 +1401,8 @@ class PendingDialog(KairosDialog):
         self.refresh()
 
     def _approve_all(self):
-        self._save_edits()
+        if not self._save_edits():
+            return
         self.engine.approve_all_pending_graph()
         self.refresh()
 
@@ -3659,6 +3665,7 @@ class SelfHealDialog(KairosDialog):
             f"({st.get('pending', 0)} pending) · tokens today: "
             f"{st.get('budget_used', 0)}/{st.get('budget', 0)}")
         current = self._selected_id()
+        self.proposal_list.blockSignals(True)
         self.proposal_list.clear()
         for p in items:
             label = (f"[{p.get('status','?')}] {p.get('fix_type','?')} "
@@ -3668,13 +3675,19 @@ class SelfHealDialog(KairosDialog):
             self.proposal_list.addItem(item)
             if p.get("id") == current:
                 self.proposal_list.setCurrentItem(item)
-        self.apply_btn.setEnabled(bool(current))
-        self.rollback_btn.setEnabled(bool(current))
-        if current:
+        if not self.proposal_list.currentItem() and self.proposal_list.count():
+            self.proposal_list.setCurrentRow(0)
+        self.proposal_list.blockSignals(False)
+        pid = self._selected_id()
+        self.apply_btn.setEnabled(bool(pid))
+        self.rollback_btn.setEnabled(bool(pid))
+        if pid:
             self._show_selected()
 
     def _show_selected(self, *_):
         pid = self._selected_id()
+        self.apply_btn.setEnabled(bool(pid))
+        self.rollback_btn.setEnabled(bool(pid))
         if not pid:
             self.details.setPlainText("")
             return
@@ -3921,6 +3934,7 @@ class WorkflowDialog(KairosDialog):
         super().__init__(parent)
         self.engine = engine
         self._worker = None
+        self._creating_new = False
         self.setWindowTitle("Workflows & Proactivity")
         self.setStyleSheet(_dialog_style())
         self.resize(900, 720)
@@ -4039,13 +4053,18 @@ class WorkflowDialog(KairosDialog):
         self.pending_view.setPlainText("\n".join(plines) or "(no pending approvals)")
 
     def _selected_id(self):
+        if getattr(self, "_creating_new", False):
+            return None
         item = self.workflow_list.currentItem()
-        return item.data(Qt.UserRole) if item else None
+        if not item or item.isHidden():
+            return None
+        return item.data(Qt.UserRole)
 
     def _load_selected(self, *_):
         wid = self._selected_id()
         if not wid:
             return
+        self._creating_new = False
         w = next((x for x in self.engine.list_workflows(200)
                   if x.get("id") == wid), None)
         if not w:
@@ -4080,7 +4099,11 @@ class WorkflowDialog(KairosDialog):
         }
 
     def _new(self):
+        self._creating_new = True
+        self.workflow_list.blockSignals(True)
+        self.workflow_list.setCurrentItem(None)
         self.workflow_list.clearSelection()
+        self.workflow_list.blockSignals(False)
         self.name_edit.clear()
         self.enabled_check.setChecked(True)
         self.require_approval.setChecked(False)
@@ -4099,6 +4122,7 @@ class WorkflowDialog(KairosDialog):
                 self.engine.update_workflow(wid, **data)
             else:
                 self.engine.add_workflow(**data)
+            self._creating_new = False
         except Exception as e:
             QMessageBox.warning(self, "Workflows", str(e))
             return
@@ -4643,17 +4667,26 @@ class BrowserAgentDialog(KairosDialog):
         self._call(lambda: self.engine.browser_goto(url), self._on_after,
                    busy=f"Opening {url}\u2026")
 
-    def _back(self):
+    def _browser_nav(self, action):
+        try:
+            ok = self.engine.can("browser_control")
+        except Exception:
+            ok = False
+        if not ok:
+            QMessageBox.warning(self, "Browser Agent",
+                                "The active character lacks browser control.")
+            return
         from kairos import browser
-        self._call(lambda: browser.session_do("back"), self._on_after)
+        self._call(lambda: browser.session_do(action), self._on_after)
+
+    def _back(self):
+        self._browser_nav("back")
 
     def _forward(self):
-        from kairos import browser
-        self._call(lambda: browser.session_do("forward"), self._on_after)
+        self._browser_nav("forward")
 
     def _reload(self):
-        from kairos import browser
-        self._call(lambda: browser.session_do("reload"), self._on_after)
+        self._browser_nav("reload")
 
     def _on_after(self, result):
         self.out.setPlainText(str(result))

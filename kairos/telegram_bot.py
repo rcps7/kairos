@@ -121,10 +121,13 @@ class TelegramBot:
             logger.error(self.last_error)
 
     async def stop(self):
-        if self.app and self.running:
-            await self.app.updater.stop()
-            await self.app.stop()
-            await self.app.shutdown()
+        try:
+            if self.app and self.running:
+                await self.app.updater.stop()
+                await self.app.stop()
+                await self.app.shutdown()
+        finally:
+            self.running = False
 
     # ------------------------------------------------------------------
     # Authorization (manual allowlist)
@@ -161,6 +164,7 @@ class TelegramBot:
                 except Exception:
                     pass
                 return
+            self._register_chat(update)
             return await handler(update, context)
         return wrapper
 
@@ -172,6 +176,7 @@ class TelegramBot:
                 except Exception:
                     pass
                 return
+            self._register_chat(update)
             return await handler(update, context)
         return wrapper
 
@@ -560,7 +565,7 @@ class TelegramBot:
             return
         name = context.args[0]
         description = " ".join(context.args[1:])
-        code = self.engine.generate_skill(name, description)
+        code = await asyncio.to_thread(self.engine.generate_skill, name, description)
         context.user_data["pending_skill"] = {"name": name, "description": description, "code": code}
         keyboard = [[
             InlineKeyboardButton("Approve", callback_data="approve_skill"),

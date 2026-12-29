@@ -681,7 +681,8 @@ class CollaborationManager:
             return
         safe = security.sanitize_filename(offer.name)
         peer_dir = security.sanitize_component(sess.remote_fp[:16])
-        dest_dir = self.download_root / peer_dir / offer.transfer_id
+        tid_dir = security.sanitize_component(offer.transfer_id, 64)
+        dest_dir = self.download_root / peer_dir / tid_dir
         dest_dir.mkdir(parents=True, exist_ok=True)
         final = dest_dir / safe
         tmp = dest_dir / (safe + ".part")

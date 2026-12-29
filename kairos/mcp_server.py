@@ -181,6 +181,9 @@ def _handle(method, params):
         return {"resources": _resources() if expose_resources else []}
     if method == "resources/read":
         uri = params.get("uri", "")
+        if not expose_resources:
+            return {"contents": [{"uri": uri, "mimeType": "text/plain",
+                                  "text": "error: resources are disabled"}]}
         try:
             mime, text = _read_resource(uri)
         except Exception as e:
@@ -190,6 +193,10 @@ def _handle(method, params):
     if method == "prompts/list":
         return {"prompts": _prompt_defs() if expose_prompts else []}
     if method == "prompts/get":
+        if not expose_prompts:
+            return {"description": "", "messages": [
+                {"role": "user", "content": {"type": "text",
+                                             "text": "error: prompts are disabled"}}]}
         try:
             return _get_prompt(params.get("name", ""), params.get("arguments"))
         except Exception as e:

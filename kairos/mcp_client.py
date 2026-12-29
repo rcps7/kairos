@@ -175,6 +175,8 @@ def call(full_name: str, arguments=None) -> str:
     # full_name = mcp__<server>__<tool>
     if not full_name.startswith("mcp__"):
         raise ValueError("Not an MCP tool name")
+    if not enabled():
+        raise PermissionError("MCP client is disabled (mcp.enabled).")
     rest = full_name[len("mcp__"):]
     sname, _, tool = rest.partition("__")
     scfg = servers().get(sname)

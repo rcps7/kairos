@@ -144,11 +144,19 @@ class RemoteManager:
             remote["device_name"] = ""
             remote["last_seen"] = None
             config.save_config(cfg)
+            delete_error = ""
             try:
                 import keyring
                 keyring.delete_password("kairos", "remote_secret")
-            except Exception:
-                pass
+            except Exception as exc:
+                delete_error = str(exc)
+            if delete_error:
+                # Do not reload from a stale keyring entry and pretend revoke
+                # succeeded; keep the error visible to the user.
+                self.last_error = ("Could not remove the pairing secret from the "
+                                   f"OS keyring: {delete_error}")
+                self._reload()
+                return self.status()
             self._reload()
             self.stop()
             self.last_error = ""
@@ -170,8 +178,11 @@ class RemoteManager:
         cfg = self._cfg()
         if self.server is None:
             return {"ok": False, "error": self.last_error or "Remote API is not running."}
+        host = str(cfg.get("host") or "127.0.0.1")
+        if host in ("0.0.0.0", "::", ""):
+            host = "127.0.0.1"
         try:
-            result = remote_api.call("127.0.0.1", self.server.port, cfg.get("secret"),
+            result = remote_api.call(host, self.server.port, cfg.get("secret"),
                                      "ping", {"client_name": "local-test"})
             return {"ok": True, "result": result}
         except Exception as exc:

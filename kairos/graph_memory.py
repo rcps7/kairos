@@ -326,6 +326,7 @@ class GraphMemory:
             except Exception:
                 logger.exception("Failed to link relation %s-%s->%s", s["id"], pred, o["id"])
 
+        mid = None
         if memory and memory.get("text"):
             mid = memory.get("id") or uuid.uuid4().hex
             await self._conn.execute(
@@ -350,7 +351,7 @@ class GraphMemory:
                     pass
 
         self._index_dirty = True
-        return {"ok": True, "entities": resolved, "memory_id": (memory or {}).get("id")}
+        return {"ok": True, "entities": resolved, "memory_id": mid}
 
     # ------------------------------------------------------------------
     # Retrieval (read)
@@ -581,6 +582,8 @@ class GraphMemory:
         return self._run(self.aupdate_entity(eid, name, kind, summary, aliases))
 
     async def aupdate_entity(self, eid, name=None, kind=None, summary=None, aliases=None):
+        if not self.available:
+            return False
         sets, params = [], {"id": eid}
         if name is not None:
             sets.append("e.name=$name"); params["name"] = name
@@ -599,6 +602,8 @@ class GraphMemory:
         return self._run(self.adelete_entity(eid))
 
     async def adelete_entity(self, eid):
+        if not self.available:
+            return False
         await self._conn.execute("MATCH (e:Entity {id:$id}) DETACH DELETE e;", {"id": eid})
         return True
 
@@ -606,6 +611,8 @@ class GraphMemory:
         return self._run(self.adelete_relation(sid, predicate, oid))
 
     async def adelete_relation(self, sid, predicate, oid):
+        if not self.available:
+            return False
         await self._conn.execute(
             "MATCH (s:Entity {id:$sid})-[r:Relates {predicate:$p}]->(o:Entity {id:$oid}) DELETE r;",
             {"sid": sid, "p": predicate, "oid": oid},
@@ -616,6 +623,8 @@ class GraphMemory:
         return self._run(self.adelete_memory(mid))
 
     async def adelete_memory(self, mid):
+        if not self.available:
+            return False
         await self._conn.execute("MATCH (m:Memory {id:$id}) DETACH DELETE m;", {"id": mid})
         return True
 
@@ -623,6 +632,8 @@ class GraphMemory:
         return self._run(self.aclear())
 
     async def aclear(self):
+        if not self.available:
+            return False
         await self._conn.execute("MATCH (m:Memory) DETACH DELETE m;")
         await self._conn.execute("MATCH (e:Entity) DETACH DELETE e;")
         return True

@@ -33,10 +33,7 @@ class MediaDownloader:
             info = ydl.extract_info(url, download=True)
             title = info.get("title", "video")
             media_id = uuid.uuid4().hex
-            try:
-                file_path = ydl.prepare_filename(info)
-            except Exception:
-                file_path = str(media_dir / f"{title}.mp4")
+            file_path = self._final_path(ydl, info, media_dir, ".mp4")
             self.media_store.add_media(media_id, file_path, title, "video")
             return {"id": media_id, "title": title, "path": file_path, "type": "video"}
 
@@ -62,10 +59,30 @@ class MediaDownloader:
             info = ydl.extract_info(url, download=True)
             title = info.get("title", "audio")
             media_id = uuid.uuid4().hex
-            try:
-                from pathlib import Path as _Path
-                file_path = str(_Path(ydl.prepare_filename(info)).with_suffix(".mp3"))
-            except Exception:
-                file_path = str(media_dir / f"{title}.mp3")
+            file_path = self._final_path(ydl, info, media_dir, ".mp3")
             self.media_store.add_media(media_id, file_path, title, "audio")
             return {"id": media_id, "title": title, "path": file_path, "type": "audio"}
+
+    @staticmethod
+    def _final_path(ydl, info, media_dir, preferred_ext):
+        """Resolve the actual post-merge/post-processed output path."""
+        from pathlib import Path as _Path
+        candidates = []
+        for item in (info.get("requested_downloads") or []):
+            if isinstance(item, dict):
+                fp = item.get("filepath") or item.get("_filename")
+                if fp:
+                    candidates.append(_Path(fp))
+        try:
+            candidates.append(_Path(ydl.prepare_filename(info)))
+        except Exception:
+            pass
+        for cand in candidates:
+            if cand.exists():
+                return str(cand)
+            alt = cand.with_suffix(preferred_ext)
+            if alt.exists():
+                return str(alt)
+        if candidates:
+            return str(candidates[0].with_suffix(preferred_ext))
+        return str(media_dir / ("download" + preferred_ext))

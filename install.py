@@ -28,7 +28,9 @@ def main():
 
     if not (VENV / "Scripts" / "python.exe").exists():
         print("Creating virtual environment...")
-        run([sys.executable, "-m", "venv", str(VENV)])
+        if run([sys.executable, "-m", "venv", str(VENV)]) != 0:
+            print("[ERROR] Could not create the virtual environment.")
+            return 1
 
     python = VENV / "Scripts" / "python.exe"
 
@@ -40,7 +42,9 @@ def main():
         req = ROOT / "requirements.lock"
     else:
         req = ROOT / "requirements.txt"
-    run([python, "-m", "pip", "install", "-r", str(req)])
+    if run([python, "-m", "pip", "install", "-r", str(req)]) != 0:
+        print("[ERROR] Dependency installation failed. See the output above.")
+        return 1
 
     print()
     print("=" * 60)

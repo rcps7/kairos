@@ -1,6 +1,7 @@
 import imaplib
 import logging
 import smtplib
+import ssl
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.utils import formatdate
@@ -16,8 +17,9 @@ class EmailClient:
     def __init__(self):
         self._config = config.load_config().get("email", {})
 
-    def _require_config(self):
-        if not self._config.get("imap_host") or not self._config.get("email"):
+    def _require_config(self, smtp: bool = False):
+        needed = ("email", "password", "smtp_host" if smtp else "imap_host")
+        if any(not self._config.get(k) for k in needed):
             raise RuntimeError(
                 "Email is not configured. Add email settings via the GUI menu."
             )
@@ -26,7 +28,9 @@ class EmailClient:
         self._require_config()
         c = self._config
         messages = []
-        with imaplib.IMAP4_SSL(c["imap_host"], int(c.get("imap_port", 993))) as M:
+        ctx = ssl.create_default_context()
+        with imaplib.IMAP4_SSL(c["imap_host"], int(c.get("imap_port", 993)),
+                               ssl_context=ctx) as M:
             M.login(c["email"], c["password"])
             M.select("INBOX")
             typ, data = M.search(None, "ALL")
@@ -48,7 +52,7 @@ class EmailClient:
         return messages
 
     def send_mail(self, to: str, subject: str, body: str) -> bool:
-        self._require_config()
+        self._require_config(smtp=True)
         c = self._config
         msg = MIMEMultipart()
         msg["From"] = c["email"]
@@ -56,7 +60,9 @@ class EmailClient:
         msg["Subject"] = subject
         msg["Date"] = formatdate(localtime=True)
         msg.attach(MIMEText(body, "plain", "utf-8"))
-        with smtplib.SMTP_SSL(c["smtp_host"], int(c.get("smtp_port", 465))) as S:
+        ctx = ssl.create_default_context()
+        with smtplib.SMTP_SSL(c["smtp_host"], int(c.get("smtp_port", 465)),
+                              context=ctx) as S:
             S.login(c["email"], c["password"])
             S.sendmail(c["email"], [to], msg.as_string())
         return True
@@ -68,9 +74,25 @@ def email_message_from_bytes(raw: bytes):
 
 
 def extract_text_body(msg) -> str:
-    from email import policy
-    if msg.is_multipart():
-        for part in msg.walk():
-            if part.get_content_type() == "text/plain":
-                return part.get_content()
-    return msg.get_content()
+    try:
+        if msg.is_multipart():
+            for part in msg.walk():
+                if part.get_content_type() == "text/plain":
+                    payload = part.get_payload(decode=True)
+                    if payload is not None:
+                        return payload.decode(part.get_content_charset() or "utf-8",
+                                              errors="replace")
+                    return str(part.get_payload() or "")
+            for part in msg.walk():
+                if part.get_content_maintype() == "text":
+                    payload = part.get_payload(decode=True)
+                    if payload is not None:
+                        return payload.decode(part.get_content_charset() or "utf-8",
+                                              errors="replace")
+            return ""
+        payload = msg.get_payload(decode=True)
+        if payload is not None:
+            return payload.decode(msg.get_content_charset() or "utf-8", errors="replace")
+        return str(msg.get_payload() or "")
+    except Exception:
+        return ""

@@ -58,9 +58,9 @@ class Council:
     # ---- main ----
     def run(self, prompt: str, members, context: str = "", image_paths=None,
             mode: str = "standard", progress=None) -> dict:
-        members = [m for m in (members or []) if m]
+        members = list(dict.fromkeys(m for m in (members or []) if m))
         if len(members) < 2:
-            raise RuntimeError("Council needs at least two LLM members.")
+            raise RuntimeError("Council needs at least two distinct LLM members.")
 
         image_paths = image_paths or []
         task = f"TASK:\n{prompt}"
@@ -83,7 +83,14 @@ class Council:
                 raw = self._call(m, system, task, image_paths, use_character=False)
             except Exception as e:
                 raw = f'{{"role":"generalist","confidence":0,"approach":"error: {e}","vote":"{members[0]}"}}'
-            data = _strip_json(raw) or {"role": "generalist", "confidence": 0, "approach": raw[:200], "vote": members[0]}
+            data = _strip_json(raw)
+            if not isinstance(data, dict):
+                data = {"role": "generalist", "confidence": 0,
+                        "approach": str(raw)[:200], "vote": members[0]}
+            try:
+                data["confidence"] = float(data.get("confidence") or 0)
+            except (TypeError, ValueError):
+                data["confidence"] = 0.0
             assessments[m] = data
             self._emit(progress, f"  {m}: role={data.get('role')} conf={data.get('confidence')} vote={data.get('vote')}")
 
@@ -115,11 +122,16 @@ class Council:
         )
         try:
             raw = self._call(primary, div_system, div_user, image_paths, use_character=False)
-            plan = _strip_json(raw) or {}
+            plan = _strip_json(raw)
+            if not isinstance(plan, dict):
+                plan = {}
         except Exception as e:
             plan = {}
             self._emit(progress, f"  division failed ({e}); using default split")
         subtasks = plan.get("subtasks") or []
+        if not isinstance(subtasks, list):
+            subtasks = []
+        subtasks = [s for s in subtasks if isinstance(s, dict)]
         if not subtasks:
             # Fallback split
             subtasks = [

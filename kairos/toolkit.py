@@ -229,15 +229,51 @@ def _agent_cfg():
 
 def _file_root():
     root = _agent_cfg().get("file_root") or str(os.path.expanduser("~"))
+    root = os.path.expanduser(os.path.expandvars(str(root)))
     return os.path.abspath(root)
 
 
 def _confine(path: str) -> str:
-    root = _file_root()
-    target = os.path.abspath(os.path.join(root, path or ""))
-    if target != root and not target.startswith(root + os.sep):
-        raise PermissionError("Path is outside the allowed root.")
-    return target
+    from pathlib import Path as _Path
+    root = _Path(_file_root()).resolve()
+    raw = str(path or "").strip()
+    raw = os.path.expanduser(os.path.expandvars(raw))
+    if not raw:
+        raw = "."
+    if os.name == "nt":
+        import re as _re
+        rest = raw[2:] if _re.match(r"^[A-Za-z]:", raw) else raw
+        if ":" in rest:
+            raise PermissionError(f"Invalid Windows path (stream/ADS not allowed): {path}")
+        for part in rest.replace("\\", "/").split("/"):
+            stem = part.split(".", 1)[0].strip().upper()
+            if stem in {"CON", "PRN", "AUX", "NUL",
+                        *{f"COM{i}" for i in range(1, 10)},
+                        *{f"LPT{i}" for i in range(1, 10)}}:
+                raise PermissionError(f"Reserved Windows device name not allowed: {path}")
+    try:
+        target = (_Path(raw).resolve() if os.path.isabs(raw)
+                  else (root / raw).resolve())
+    except Exception as exc:
+        raise PermissionError(f"Invalid path '{path}': {exc}") from exc
+    root_cmp = os.path.normcase(str(root))
+    target_cmp = os.path.normcase(str(target))
+    inside = (target_cmp == root_cmp or
+              target_cmp.startswith(root_cmp + os.sep))
+    if not inside:
+        raise PermissionError(
+            f"Path '{path}' is outside the allowed file root '{root}'. "
+            f"Use a path inside that folder (relative paths resolve there).")
+    return str(target)
+
+
+def _arg(args: dict, *names, default=""):
+    """Return the first present argument under any of the given aliases."""
+    low = {str(k).strip().lower(): v for k, v in (args or {}).items()}
+    for name in names:
+        if name in low and low[name] is not None:
+            return low[name]
+    return default
 
 
 def _child_env() -> dict:
@@ -247,6 +283,19 @@ def _child_env() -> dict:
     env = {k: os.environ[k] for k in keys if k in os.environ}
     env.setdefault("PYTHONIOENCODING", "utf-8")
     return env
+
+
+def _split_argv(command: str) -> list:
+    """Split a command line into argv without retaining surrounding quotes."""
+    if os.name != "nt":
+        return shlex.split(command, posix=True)
+    parts = shlex.split(command, posix=False)
+    out = []
+    for part in parts:
+        if len(part) >= 2 and part[0] == part[-1] and part[0] in ('"', "'"):
+            part = part[1:-1]
+        out.append(part)
+    return out
 
 
 def _run_command(command: str) -> str:
@@ -280,7 +329,7 @@ def _run_command(command: str) -> str:
     if use_shell:
         argv = command
     else:
-        argv = shlex.split(command, posix=(os.name != "nt"))
+        argv = _split_argv(command)
         if not argv:
             raise ValueError("command is empty after parsing")
     timeout = max(1, min(int(cfg.get("shell_timeout", 30) or 30), 300))
@@ -302,13 +351,20 @@ def capability_for(name: str):
 
 
 def _media_tool_configured(engine, kind: str) -> bool:
-    """True when image/video generation is enabled + has an endpoint."""
+    """True when image/video generation is enabled + has an endpoint and key."""
     try:
         cfg = getattr(engine, "config", None)
         if cfg is None:
             cfg = _config.load_config() if _config is not None else {}
         mcfg = ((cfg.get("agent", {}) or {}).get(kind, {}) or {})
-        return bool(mcfg.get("enabled")) and bool(mcfg.get("api_url"))
+        key = None
+        if _config is not None:
+            try:
+                key = _config._keyring_get(f"{kind}_api_key")
+            except Exception:
+                key = None
+        key = key or mcfg.get("api_key")
+        return bool(mcfg.get("enabled")) and bool(mcfg.get("api_url")) and bool(key)
     except Exception:
         return False
 
@@ -338,12 +394,16 @@ def available_tools(engine) -> list:
 
 def execute(engine, name: str, args: dict) -> str:
     args = args or {}
+    if name.startswith("mcp__"):
+        from kairos import mcp_client
+        if not mcp_client.enabled():
+            raise PermissionError("MCP client is disabled (mcp.enabled).")
     cap = _CAP.get(name)
     if cap is not None and hasattr(engine, "can"):
         try:
             ok = engine.can(cap)
         except Exception:
-            ok = True
+            ok = False
         if not ok:
             raise PermissionError(
                 f"Capability '{cap}' is not permitted for the active character.")
@@ -387,20 +447,33 @@ def execute(engine, name: str, args: dict) -> str:
             lines.append(f"  {s['idx']}. [{s['status']}] {s['title']}")
         return "\n".join(lines)
     if name == "read_file":
-        p = _confine(args.get("path", ""))
+        p = _confine(_arg(args, "path", "file_path", "filepath", "filename", "file"))
+        if not os.path.isfile(p):
+            raise FileNotFoundError(f"File not found: {p}")
         with open(p, "rb") as f:
             return f.read(200000).decode("utf-8", "ignore")
     if name == "write_file":
         if not _agent_cfg().get("allow_file_write", True):
             raise PermissionError("File writes are disabled (agent.allow_file_write).")
-        p = _confine(args.get("path", ""))
+        rel = _arg(args, "path", "file_path", "filepath", "filename", "file")
+        if not str(rel or "").strip():
+            raise ValueError("write_file requires a 'path' argument.")
+        p = _confine(rel)
+        if os.path.normcase(os.path.abspath(p)) == os.path.normcase(_file_root()):
+            raise PermissionError("write_file requires a file path, not the root directory.")
         d = os.path.dirname(p)
         if d:
             os.makedirs(d, exist_ok=True)
-        safety.atomic_write_text(p, args.get("content", ""))
+        content = _arg(args, "content", "text", "data", "body", default="")
+        if not isinstance(content, str):
+            try:
+                content = json.dumps(content, indent=2, ensure_ascii=False)
+            except Exception:
+                content = str(content)
+        safety.atomic_write_text(p, content)
         return f"Wrote {p}"
     if name == "list_dir":
-        p = _confine(args.get("path", "") or ".")
+        p = _confine(_arg(args, "path", "dir", "directory", "folder", default=".") or ".")
         return "\n".join(sorted(os.listdir(p))[:500])
     if name == "run_command":
         return _run_command(args.get("command", ""))

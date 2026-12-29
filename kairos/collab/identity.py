@@ -204,8 +204,10 @@ def load_peers() -> dict:
 
 
 def save_peers(peers: dict):
+    from kairos import safety
     PEERS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    PEERS_FILE.write_text(json.dumps(peers, indent=2), encoding="utf-8")
+    safety.atomic_write_text(PEERS_FILE, json.dumps(peers, indent=2))
+    security.restrict_acl(str(PEERS_FILE))
 
 
 def remember_peer(fp: str, label: str):

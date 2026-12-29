@@ -119,7 +119,7 @@ def _save_item(item: dict, out_dir: Path, c: dict) -> str:
     if b64:
         path.write_bytes(_decode_b64(b64) if isinstance(b64, str) else bytes(b64))
     elif url:
-        with httpx.stream("GET", url, timeout=180) as s:
+        with httpx.stream("GET", url, timeout=180, follow_redirects=True) as s:
             if s.status_code >= 400:
                 raise RuntimeError(f"Image download failed: HTTP {s.status_code}")
             with path.open("wb") as f:

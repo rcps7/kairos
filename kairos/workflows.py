@@ -410,7 +410,7 @@ class WorkflowEngine:
         interval = max(10, int(cfg.get("interval_seconds", 3600) or 3600))
         hour = cfg.get("hour")
         last = w.get("last_run")
-        now_dt = datetime.fromtimestamp(now, timezone.utc)
+        now_dt = datetime.fromtimestamp(now).astimezone()
         if hour is not None:
             try:
                 if now_dt.hour < int(hour):
@@ -420,7 +420,9 @@ class WorkflowEngine:
         if last:
             try:
                 last_dt = datetime.fromisoformat(last)
-                if hour is not None and last_dt.date() == now_dt.date():
+                if last_dt.tzinfo is None:
+                    last_dt = last_dt.replace(tzinfo=timezone.utc)
+                if hour is not None and last_dt.astimezone(now_dt.tzinfo).date() == now_dt.date():
                     return
                 if now - last_dt.timestamp() < interval:
                     return

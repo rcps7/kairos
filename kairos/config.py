@@ -32,6 +32,14 @@ DEFAULT_CONFIG = {
     "peripherals": {
         "default_baud": 115200
     },
+    "email": {
+        "email": "",
+        "password": None,
+        "imap_host": "imap.gmail.com",
+        "imap_port": 993,
+        "smtp_host": "smtp.gmail.com",
+        "smtp_port": 465
+    },
     "watchdog": {
         "auto_start": True,
         "hidden": True,
@@ -272,7 +280,8 @@ DEFAULT_CONFIG = {
         "server": {
             "enabled": False,
             "expose_resources": True,
-            "expose_prompts": True
+            "expose_prompts": True,
+            "allow_tools": True
         }
     },
     "connectors": {

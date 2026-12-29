@@ -221,6 +221,8 @@ class BrowserSession:
                     and not self._start_error)
 
     def begin(self, choice_id=None, url=None, mode=None, headless=None) -> dict:
+        if url:
+            _validate_navigation(url)
         opts = _start_options(choice_id=choice_id, mode=mode, headless=headless)
         if url:
             opts["url"] = url

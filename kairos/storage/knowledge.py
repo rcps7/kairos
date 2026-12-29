@@ -24,8 +24,9 @@ class KnowledgeStore:
             import chromadb
             from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
             self._embed_fn = DefaultEmbeddingFunction()
+            from kairos import config
             self.client = chromadb.PersistentClient(
-                path=str(Path.home() / ".kairos" / "chroma")
+                path=str(Path(config.CONFIG_DIR) / "chroma")
             )
             self.collection = self.client.get_or_create_collection(
                 name="knowledge_vectors",
@@ -99,15 +100,19 @@ class KnowledgeStore:
                 except Exception:
                     pass
 
+    def _search_memories_like(self, query: str, limit: int = 10):
+        with self._lock:
+            cur = self.conn.cursor()
+            cur.execute(
+                "SELECT id, content, created_at FROM memories WHERE content LIKE ? "
+                "ORDER BY created_at DESC LIMIT ?",
+                (f"%{query}%", max(1, int(limit)))
+            )
+            return cur.fetchall()
+
     def search_memories(self, query: str, limit: int = 10):
         if self.collection is None:
-            with self._lock:
-                cur = self.conn.cursor()
-                cur.execute(
-                    "SELECT id, content, created_at FROM memories WHERE content LIKE ? ORDER BY created_at DESC LIMIT ?",
-                    (f"%{query}%", limit)
-                )
-                return cur.fetchall()
+            return self._search_memories_like(query, limit)
         with self._vec_lock:
             try:
                 res = self.collection.query(
@@ -117,7 +122,7 @@ class KnowledgeStore:
                 )
                 ids = res.get("ids", [[]])[0]
                 if not ids:
-                    return []
+                    return self._search_memories_like(query, limit)
                 out = []
                 with self._lock:
                     for mid in ids:
@@ -128,7 +133,7 @@ class KnowledgeStore:
                             out.append(row)
                 return out
             except Exception:
-                return []
+                return self._search_memories_like(query, limit)
 
     def recall(self, query: str, limit: int = 8):
         """Return related memories + knowledge documents for a query."""
@@ -168,11 +173,16 @@ class KnowledgeStore:
         if self.collection is not None:
             with self._vec_lock:
                 try:
-                    self.collection.add(
-                        ids=[doc_id],
-                        documents=[cleaned],
-                        metadatas=[{"url": url, "summary": summary}]
-                    )
+                    upsert = getattr(self.collection, "upsert", None)
+                    if callable(upsert):
+                        upsert(ids=[doc_id], documents=[cleaned],
+                               metadatas=[{"url": url, "summary": summary}])
+                    else:
+                        self.collection.add(
+                            ids=[doc_id],
+                            documents=[cleaned],
+                            metadatas=[{"url": url, "summary": summary}]
+                        )
                 except Exception:
                     pass
 

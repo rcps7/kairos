@@ -123,6 +123,7 @@ class JobQueue:
         ``"running"`` when the running job was asked to stop cooperatively, or
         ``"not_found"``.
         """
+        cancelled_job = None
         with self._lock:
             if self._current is not None and self._current.id == job_id:
                 self._current.cancel()
@@ -130,12 +131,16 @@ class JobQueue:
                 return "running"
             for idx, job in enumerate(self._queue):
                 if job.id == job_id:
+                    cancelled_job = job
                     del self._queue[idx]
                     job.cancel()
                     self._persist(job, "cancelled")
                     if not self._queue and self._current is None:
                         self._idle.set()
-                    return "queued"
+                    break
+        if cancelled_job is not None:
+            _safe_callback(cancelled_job.on_cancel, cancelled_job.id)
+            return "queued"
         return "not_found"
 
     def wait_idle(self, timeout: float = None) -> bool:
@@ -176,10 +181,19 @@ class JobQueue:
             self._persist(job, "error", str(exc)[:500])
             _safe_callback(job.on_error, job.id, exc)
         finally:
+            next_job = None
             with self._lock:
                 self._current = None
                 self._thread = None
-                empty = not self._queue
-            if empty:
-                self._idle.set()
-            self._start_next()
+                if self._queue:
+                    next_job = self._queue.popleft()
+                    self._current = next_job
+                    self._thread = threading.Thread(
+                        target=self._run_job, args=(next_job,), daemon=True,
+                        name=f"kairos-{next_job.label}")
+                    thread = self._thread
+                else:
+                    thread = None
+                    self._idle.set()
+            if thread is not None:
+                thread.start()

@@ -21,9 +21,13 @@ MAX_COMPRESSION_RATIO = 100
 
 _ID_RE = re.compile(r"^[a-z0-9_]{1,40}$")
 _SECRET_RE = re.compile(
-    r"(sk-[A-Za-z0-9]{12,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|"
+    r"(sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_\-]{12,}|"
+    r"ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,}|"
     r"github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_\-]{20,}|"
-    r"xox[baprs]-[A-Za-z0-9\-]{10,}|[0-9]{8,10}:[A-Za-z0-9_\-]{30,})"
+    r"AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|"
+    r"xox[baprs]-[A-Za-z0-9\-]{10,}|[0-9]{8,10}:[A-Za-z0-9_\-]{30,}|"
+    r"(?i:Bearer\s+[A-Za-z0-9._\-]{12,})|"
+    r"(?i:(?:api[_-]?key|token|secret|password)\s*[=:]\s*[\"']?[^\s\"'&,;]{6,}))"
 )
 
 
@@ -43,9 +47,12 @@ def confine_path(base, name: str, ext: str = ".py") -> Path:
 
 
 def _within(base: str, target: str) -> bool:
-    base = os.path.abspath(base)
-    target = os.path.abspath(target)
-    return target == base or target.startswith(base + os.sep)
+    base = os.path.normcase(os.path.abspath(base))
+    target = os.path.normcase(os.path.abspath(target))
+    try:
+        return os.path.commonpath([base, target]) == base
+    except ValueError:
+        return False
 
 
 def _safe_member_name(name: str) -> bool:
@@ -134,10 +141,32 @@ def sha256_file(path, chunk: int = 1 << 20) -> str:
 
 
 def atomic_write_text(path, data: str, encoding: str = "utf-8"):
+    import tempfile
+    import time
     path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(data, encoding=encoding)
-    os.replace(tmp, path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp",
+                                    dir=str(path.parent))
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding=encoding) as f:
+            f.write(data)
+        for attempt in range(20):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                # Windows can briefly lock the destination while another
+                # process/thread replaces or reads it.
+                if attempt == 19:
+                    raise
+                time.sleep(0.005 * (attempt + 1))
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
     return path
 
 
@@ -164,7 +193,8 @@ def restrict_file(path):
             except Exception:
                 me = ""
             if me:
-                subprocess.run(["icacls", str(path), "/grant:r", f"{me}:(F)"],
+                subprocess.run(["icacls", str(path), "/inheritance:r",
+                                "/grant:r", f"{me}:(F)"],
                                capture_output=True, check=False,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         else:

@@ -13,6 +13,7 @@ import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
+from xml.sax.saxutils import escape as _xml_escape
 
 from kairos import config, safety
 
@@ -95,6 +96,10 @@ def write_document(name: str, content: str, fmt: str = None) -> str:
     if ext not in _TEXT_EXTS and ext not in ("svg",):
         ext = "md"
     data = content or ""
+    if ext == "svg":
+        if not _cfg().get("allow_svg", True):
+            raise PermissionError("SVG output is disabled (artifacts.allow_svg).")
+        data = sanitize_svg(data)
     max_bytes = int(_cfg().get("max_bytes", 2_000_000))
     if len(data.encode("utf-8", "ignore")) > max_bytes:
         raise ValueError("Document exceeds the configured artifact size limit.")
@@ -109,6 +114,9 @@ def draw_svg(name: str, svg: str) -> str:
     if not _cfg().get("allow_svg", True):
         raise PermissionError("SVG output is disabled (artifacts.allow_svg).")
     clean = sanitize_svg(svg)
+    max_bytes = int(_cfg().get("max_bytes", 2_000_000))
+    if len(clean.encode("utf-8", "ignore")) > max_bytes:
+        raise ValueError("SVG exceeds the configured artifact size limit.")
     path = _dir() / _safe_name(name, "svg")
     safety.atomic_write_text(path, clean)
     return str(path)
@@ -163,6 +171,8 @@ def bar_chart(title: str, labels, values, width: int = 640, height: int = 400) -
     pad, top = 40, 50
     bw = (width - 2 * pad) / n * 0.7
     gap = (width - 2 * pad) / n
+    title = _xml_escape(str(title))
+    labels = [_xml_escape(x) for x in labels]
     bars = [f'<text x="{width/2}" y="28" text-anchor="middle" font-size="18" '
             f'fill="#00ff66">{title}</text>']
     for i, v in enumerate(values):
@@ -196,6 +206,8 @@ def line_chart(title: str, labels, values, width: int = 640, height: int = 400) 
         x = pad + i * step
         y = top + (height - top - pad) * (1 - (v - vmin) / span)
         pts.append(f"{x:.1f},{y:.1f}")
+    title = _xml_escape(str(title))
+    labels = [_xml_escape(x) for x in labels]
     body = [f'<text x="{width/2}" y="28" text-anchor="middle" font-size="18" '
             f'fill="#00ff66">{title}</text>',
             f'<polyline points="{" ".join(pts)}" fill="none" stroke="#00ff66" '
@@ -211,12 +223,14 @@ def line_chart(title: str, labels, values, width: int = 640, height: int = 400) 
 
 def flowchart(title: str, nodes, edges, width: int = 760, height: int = 460) -> str:
     nodes = [str(n) for n in (nodes or [])]
+    title = _xml_escape(str(title))
     bw, bh, pad = 160, 46, 30
     per_row = max(1, (width - pad) // (bw + pad))
     pos = {}
     body = [f'<text x="{width/2}" y="28" text-anchor="middle" font-size="18" '
             f'fill="#00ff66">{title}</text>']
     for i, name in enumerate(nodes):
+        name = _xml_escape(name)
         r, c = divmod(i, per_row)
         x = pad + c * (bw + pad)
         y = 60 + r * (bh + pad)

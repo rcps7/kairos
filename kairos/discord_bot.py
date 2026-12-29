@@ -96,6 +96,8 @@ class DiscordBot:
             except Exception as e:
                 self.last_error = str(e)
                 logger.error("Discord bot stopped: %s", e)
+            finally:
+                self.running = False
 
         self._thread = threading.Thread(target=run, daemon=True, name="kairos-discord")
         self._thread.start()
@@ -110,7 +112,17 @@ class DiscordBot:
         if cmd == "help":
             await message.reply("Kairos commands: !chat <text>, !search <query>, !remember <note>")
         elif cmd == "chat":
-            reply = await asyncio.to_thread(self.engine.chat, arg)
+            cid = None
+            try:
+                key = f"discord:{getattr(getattr(message, 'channel', None), 'id', message.author.id)}"
+                cid = self.engine.channel_conversation(key)
+            except Exception:
+                cid = None
+            if cid:
+                reply = await asyncio.to_thread(self.engine.chat, arg,
+                                                conversation_id=cid)
+            else:
+                reply = await asyncio.to_thread(self.engine.chat, arg)
             await message.reply((reply or "")[:1900])
         elif cmd == "search":
             res = await asyncio.to_thread(self.engine.search_web, arg, 5)

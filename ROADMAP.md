@@ -1,6 +1,6 @@
 # KAIROS Roadmap
 
-Current version: **0.23.2** · License: GNU General Public License v3.0 (GPLv3) ·
+Current version: **0.23.3** · License: GNU General Public License v3.0 (GPLv3) ·
 Developed by RC · Repo: https://github.com/rcps7/kairos
 
 This document tracks shipped functionality and the forward plan. Each release is
@@ -9,7 +9,7 @@ published on GitHub Releases with a **signed** `KAIROS-agent-bundle.zip` (plus
 digest and the Ed25519 signature against the pinned public key.
 
 Verification gates for every release: `python -m compileall kairos`,
-`python -m kairos.evaluation` (29/29) and `python -m pytest -q tests` (223 passing).
+`python -m kairos.evaluation` (29/29) and `python -m pytest -q tests` (256 passing).
 
 ---
 
@@ -68,6 +68,7 @@ Verification gates for every release: `python -m compileall kairos`,
 | 0.23.0 | Skill ecosystem & sandbox 2.0 | Signed skill bundles with manifests/permissions; install/update/uninstall/revocation; package loading with read-only signed sources; permission-gated RPC; Docker no-network/read-only/CPU/memory/PID limits; Windows Job Objects; lint/test harness; signed static marketplace index; GUI install/validate. |
 | 0.23.1 | GUI refinement | Two-column workspace (removed the fixed third panel) with a two-column skill-tool palette; quick actions in a header dropdown; system status top-right; update check in the lower-left status bar; larger Knowledge Graph with a roomy entity editor; scrollable Agent Settings sized to the parent window. |
 | 0.23.2 | Media generation & character editor | Larger Agent Characters dialog with a multiline description and text-editing toolbar (Undo/Redo/Cut/Copy/Paste/Select All/Clear). Fixed image generation for Seedream-style endpoints (chat tool protocol wiring, capability gate, model-aware 2K default size, size-retry and base-URL normalization). Added configurable video generation (OpenAI `/videos`, Ark/Seedance tasks, synchronous gateways) with settings UI, keyring secret and `generate_video` tool. |
+| 0.23.3 | Full-repo debug & hardening | Full security/correctness audit: fixed TTS deadlock, GUI job signal wiring, streaming budgets/routing/usage, LLM response guards and local-provider detection, graph approval/CRUD, council parsing, SVG escaping, job queue races, Telegram/Discord/Workflow/Self-Repair GUI issues, email TLS verification, webhook auth/CSRF/length limits, remote API mode/SSRF/revocation fixes, collaboration SSRF/path traversal fixes, skill sandbox fail-closed/TOCTOU fixes, update/signing integrity hardening, toolkit confinement, MCP secrets/exposure controls, and benchmark isolation. |
 | 0.16.5 | Browser Agent | Renamed **Web Designer → Browser Agent** (left panel + toolbar + Tools menu; always reachable; `browser_control` granted to all built-ins). Detects installed/running browsers and can **launch controlled** (Chrome/Edge/Brave/Vivaldi/Opera/Firefox) or **attach** over CDP. Rich actions: browse, fill/type, click by selector/text/coords, form fill, uploads (gated), JS (gated), screenshots, CAPTCHA detection + human-in-the-loop, and a goal-driven design loop with optional vision assist and `ask_user`. New modules `browsers.py`; tools `browser_*`; Telegram `/browser`. |
 
 Plan A is **fully complete**; Plan B's wave backlog is **fully complete**.

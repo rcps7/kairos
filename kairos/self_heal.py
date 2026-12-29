@@ -15,6 +15,7 @@ Telegram only exposes status/config toggles, never code approval.
 
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -105,7 +106,14 @@ class SelfHealService:
         self.clock = clock
         self.root = Path(root) if root else Path(__file__).resolve().parent.parent
         self.root = self.root.resolve()
-        self.directory = Path(directory) if directory else (Path.home() / ".kairos" / "self_heal")
+        if directory:
+            self.directory = Path(directory)
+        else:
+            try:
+                from kairos import config
+                self.directory = Path(config.CONFIG_DIR) / "self_heal"
+            except Exception:
+                self.directory = Path.home() / ".kairos" / "self_heal"
         self.store = ProposalStore(self.directory)
         self._busy = threading.Lock()
         self.last_error = ""
@@ -230,6 +238,14 @@ class SelfHealService:
             + (f"RELEVANT SOURCE EXCERPT:\n{excerpt}\n\n" if excerpt else "")
         )
 
+    def _inside_root(self, target: Path) -> bool:
+        target = target.resolve()
+        try:
+            return target == self.root or target.is_relative_to(self.root)
+        except AttributeError:
+            return (str(target).lower().startswith(str(self.root).lower() + os.sep)
+                    or target == self.root)
+
     def _source_excerpt(self, context: str, error: str) -> str:
         text = f"{context}\n{error}"
         match = re.search(r"(kairos[\\/][\w./\\-]+\.py)", text)
@@ -237,7 +253,7 @@ class SelfHealService:
             return ""
         path = (self.root / match.group(1).replace("\\", "/")).resolve()
         try:
-            if not str(path).startswith(str(self.root)) or not path.is_file():
+            if not self._inside_root(path) or not path.is_file():
                 return ""
             return path.read_text(encoding="utf-8", errors="replace")[:6000]
         except Exception:
@@ -293,10 +309,7 @@ class SelfHealService:
             if not rel or rel.startswith("/") or ".." in Path(rel).parts:
                 raise ValueError(f"Invalid path: {rel}")
             target = (self.root / rel).resolve()
-            try:
-                inside = target == self.root or target.is_relative_to(self.root)
-            except AttributeError:
-                inside = str(target).startswith(str(self.root) + str(Path("/")))
+            inside = self._inside_root(target)
             if not inside:
                 raise ValueError(f"Path escapes install root: {rel}")
             try:
@@ -344,7 +357,7 @@ class SelfHealService:
             backup.mkdir(parents=True, exist_ok=True)
             for e in edits:
                 target = (self.root / e["path"]).resolve()
-                if not str(target).startswith(str(self.root)) or not target.is_file():
+                if not self._inside_root(target) or not target.is_file():
                     raise ValueError(f"Unsafe path: {e['path']}")
                 dest = backup / e["path"]
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -386,7 +399,7 @@ class SelfHealService:
             src = backup / e["path"]
             dst = (self.root / e["path"]).resolve()
             try:
-                if src.exists() and str(dst).startswith(str(self.root)):
+                if src.exists() and self._inside_root(dst):
                     shutil.copy2(src, dst)
             except Exception:
                 logger.exception("Could not restore %s", e.get("path"))
@@ -416,7 +429,7 @@ class SelfHealService:
                 if test.lower().startswith("pytest "):
                     test = test[7:].strip()
                 test_path = (self.root / test).resolve()
-                if not str(test_path).startswith(str(self.root)) or not test_path.exists():
+                if not self._inside_root(test_path) or not test_path.exists():
                     continue
                 r = subprocess.run([sys.executable, "-m", "pytest", "-q", str(test_path)],
                                    cwd=str(self.root), capture_output=True, text=True,

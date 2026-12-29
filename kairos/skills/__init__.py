@@ -61,6 +61,11 @@ class SkillManager:
                 if isinstance(obj, type) and issubclass(obj, Skill) and obj is not Skill:
                     instance = obj()
                     if manifest:
+                        if str(instance.name) != str(manifest.get("name")):
+                            logger.warning("Skipping bundle skill class %s: name '%s' "
+                                           "does not match manifest '%s'.",
+                                           obj.__name__, instance.name, manifest.get("name"))
+                            continue
                         instance.__manifest__ = manifest
                         instance.__permissions__ = set(manifest.get("permissions") or [])
                         instance.__packaged__ = True
@@ -164,32 +169,35 @@ class SkillManager:
         skill = self.skills.get(name)
         if not skill:
             raise RuntimeError(f"Skill '{name}' not found.")
-        # UI skills must run in-process (on the main thread) so they can open
-        # Qt dialogs; they cannot be sandboxed.
-        if sandbox and not getattr(skill, "uses_ui", False):
+        packaged = bool(getattr(skill, "__packaged__", False))
+        uses_ui = bool(getattr(skill, "uses_ui", False))
+        # Packaged skills are never allowed to opt out of the sandbox via
+        # uses_ui; only local flat skills may request in-process UI execution.
+        if packaged and uses_ui:
+            raise PermissionError(
+                "Packaged skills cannot request in-process UI execution.")
+        if sandbox and not uses_ui:
             path = self.source_path(name)
             permissions = getattr(skill, "__permissions__", None)
             mode = ((getattr(engine, "config", {}) or {}).get("agent", {}) or {}).get(
                 "skill_sandbox", "subprocess")
+            from .runner import run_skill_sandboxed, SandboxUnavailable
             if mode == "docker":
                 try:
-                    from .docker_runner import run_skill_docker, SandboxUnavailable
+                    from .docker_runner import run_skill_docker, SandboxUnavailable as _SU
                     try:
                         return run_skill_docker(path, engine, kwargs,
                                                 permissions=permissions)
-                    except SandboxUnavailable as e:
+                    except _SU as e:
                         logger.warning("Docker sandbox unavailable (%s); using subprocess.", e)
                 except ImportError:
                     pass
             try:
-                from .runner import run_skill_sandboxed, SandboxUnavailable
-                try:
-                    return run_skill_sandboxed(path, engine, kwargs,
-                                               permissions=permissions)
-                except SandboxUnavailable as e:
-                    logger.warning("Skill sandbox unavailable (%s); running in-process.", e)
-            except ImportError:
-                pass
+                return run_skill_sandboxed(path, engine, kwargs,
+                                           permissions=permissions)
+            except SandboxUnavailable as e:
+                logger.warning("Skill sandbox unavailable (%s); refusing in-process run.", e)
+                raise RuntimeError(f"Skill sandbox unavailable: {e}") from e
         return skill.run(engine, **kwargs)
 
     def install_bundle(self, bundle_path, signature_path=None,

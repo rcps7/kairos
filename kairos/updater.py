@@ -188,23 +188,32 @@ def check_for_update(timeout: float = 10.0) -> dict:
     }
 
 
+MAX_UPDATE_BYTES = 256 * 1024 * 1024
+
+
 def download_and_extract(url: str, dest: str, expected_sha256: str = None,
                          signature_url: str = None, require_signature: bool = None) -> Path:
     """Download a ZIP, verify its sha256 AND Ed25519 signature, then extract."""
+    import uuid as _uuid
     dest_path = Path(dest)
     dest_path.mkdir(parents=True, exist_ok=True)
     zip_path = dest_path / "update.zip"
+    total = 0
     with httpx.stream("GET", url, headers={"User-Agent": "kairos-updater"},
                       timeout=120.0, follow_redirects=True) as r:
         r.raise_for_status()
         with zip_path.open("wb") as f:
             for chunk in r.iter_bytes():
+                total += len(chunk)
+                if total > MAX_UPDATE_BYTES:
+                    raise RuntimeError("Update bundle exceeds the maximum allowed size.")
                 f.write(chunk)
 
     data = zip_path.read_bytes()
 
     if expected_sha256:
-        actual = safety.sha256_file(zip_path)
+        import hashlib
+        actual = hashlib.sha256(data).hexdigest()
         if actual.lower() != expected_sha256.lower():
             raise RuntimeError("Update integrity check failed (sha256 mismatch); aborting.")
         logger.info("Update sha256 verified: %s", actual)
@@ -229,7 +238,16 @@ def download_and_extract(url: str, dest: str, expected_sha256: str = None,
                 "No signature asset found for this release and update.require_signature "
                 "is enabled; aborting.")
 
-    safety.safe_extract(zip_path, dest_path)
+    # Extract from the exact verified bytes via a private temp copy (no TOCTOU).
+    verified_path = dest_path / f".verified-{_uuid.uuid4().hex}.zip"
+    try:
+        verified_path.write_bytes(data)
+        safety.safe_extract(verified_path, dest_path)
+    finally:
+        try:
+            verified_path.unlink(missing_ok=True)
+        except Exception:
+            pass
     return dest_path
 
 

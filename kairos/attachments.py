@@ -109,6 +109,8 @@ def _extract_sheet(path, max_chars):
 
 def chunk_text(text: str, max_chars: int = 8000, overlap: int = 200):
     """Split text into overlapping chunks."""
+    max_chars = max(1, int(max_chars or 1))
+    overlap = max(0, min(int(overlap or 0), max_chars - 1))
     if len(text) <= max_chars:
         return [text]
     chunks = []
@@ -118,7 +120,7 @@ def chunk_text(text: str, max_chars: int = 8000, overlap: int = 200):
         chunks.append(text[start:end])
         if end == len(text):
             break
-        start = end - overlap
+        start = max(end - overlap, start + 1)
     return chunks
 
 

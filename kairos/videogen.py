@@ -170,7 +170,8 @@ def _download(url: str, out_dir: Path, headers: dict = None) -> str:
             suffix = ext
             break
     path = out_dir / f"vid_{uuid.uuid4().hex}{suffix}"
-    with httpx.stream("GET", url, headers=headers or {}, timeout=300) as s:
+    with httpx.stream("GET", url, headers=headers or {}, timeout=300,
+                      follow_redirects=True) as s:
         if s.status_code >= 400:
             raise RuntimeError(f"Video download failed: HTTP {s.status_code}")
         with path.open("wb") as f:
@@ -219,7 +220,7 @@ def _poll(url: str, headers: dict, c: dict, data=None):
             return data
         if status in ("failed", "error", "cancelled", "canceled"):
             raise RuntimeError(f"Video generation failed: {_error_text(data)}")
-        if _find_url(data) or _find_b64(data):
+        if not status and (_find_url(data) or _find_b64(data)):
             return data
         if time.monotonic() >= deadline:
             raise RuntimeError("Video generation timed out waiting for the provider.")

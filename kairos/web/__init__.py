@@ -176,6 +176,12 @@ class WebScraper:
                     continue
                 resp.raise_for_status()
                 resp.encoding = resp.encoding or "utf-8"
+                ctype = (resp.headers.get("content-type") or "").lower()
+                if "json" in ctype or ctype.startswith("text/plain"):
+                    # API/JSON responses: keep the payload intact instead of
+                    # running it through the HTML text extractor.
+                    return {"title": current, "text": resp.text,
+                            "html": resp.text, "url": current}
                 soup = BeautifulSoup(resp.text, "html.parser")
                 for tag in soup(["script", "style", "noscript", "iframe",
                                  "header", "footer", "nav"]):

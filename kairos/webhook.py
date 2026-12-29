@@ -45,7 +45,7 @@ HOOK_PREFIX = "/hook/"
 
 def _is_loopback(host: str) -> bool:
     host = (host or "").strip()
-    if host in ("", "localhost"):
+    if host == "localhost":
         return True
     try:
         return ipaddress.ip_address(host).is_loopback
@@ -72,7 +72,7 @@ class WebhookManager:
     # Lifecycle
     # ------------------------------------------------------------------
     def start(self):
-        host = self.cfg.get("host", "127.0.0.1")
+        host = str(self.cfg.get("host") or "127.0.0.1").strip() or "127.0.0.1"
         port = int(self.cfg.get("port", 8765))
         self._loopback = _is_loopback(host)
         if not self._loopback and not self.cfg.get("allow_public_bind"):
@@ -88,6 +88,7 @@ class WebhookManager:
 
         class Handler(BaseHTTPRequestHandler):
             server_version = "KairosWebhook/1.0"
+            timeout = 20
 
             def log_message(self, *a):  # silence default stderr logging
                 return
@@ -105,6 +106,9 @@ class WebhookManager:
 
             def do_GET(self):
                 if self.path == "/health":
+                    if not manager._loopback and not manager._authorized(self.headers, b""):
+                        self._send(401, {"error": "unauthorized"})
+                        return
                     try:
                         from kairos.health import snapshot
                         self._send(200, snapshot(manager.engine))
@@ -119,15 +123,29 @@ class WebhookManager:
                 if not self.path.startswith(HOOK_PREFIX):
                     self._send(404, {"error": "not found"})
                     return
+                # Reject cross-origin browser requests (CSRF) even on loopback.
+                origin = self.headers.get("Origin")
+                if origin:
+                    from urllib.parse import urlparse
+                    ohost = (urlparse(origin).hostname or "").lower()
+                    if not (ohost == "localhost" or _is_loopback(ohost)):
+                        self._send(403, {"error": "cross-origin request refused"})
+                        return
                 name = self.path[len(HOOK_PREFIX):].split("?", 1)[0].strip("/")
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
                 except ValueError:
                     length = 0
+                if length < 0:
+                    self._send(400, {"error": "invalid content length"})
+                    return
                 if length > MAX_BODY:
                     self._send(413, {"error": "payload too large"})
                     return
-                raw = self.rfile.read(length) if length else b""
+                raw = self.rfile.read(min(length, MAX_BODY + 1)) if length else b""
+                if len(raw) > MAX_BODY:
+                    self._send(413, {"error": "payload too large"})
+                    return
                 if not manager._authorized(self.headers, raw):
                     self._send(401, {"error": "unauthorized"})
                     return
@@ -175,14 +193,15 @@ class WebhookManager:
             # No secret configured: only a loopback bind is acceptable, and the
             # public-bind guard in start() makes this unreachable otherwise.
             return bool(self._loopback)
+        if self.cfg.get("require_signature"):
+            sig = headers.get("X-Kairos-Signature", "")
+            return bool(sig and hmac.compare_digest(sig, _sign(secret, body)))
         token = headers.get("X-Kairos-Token", "")
         if token and hmac.compare_digest(token, secret):
             return True
-        if self.cfg.get("require_signature"):
-            sig = headers.get("X-Kairos-Signature", "")
-            if sig and hmac.compare_digest(sig, _sign(secret, body)):
-                return True
-            return False
+        sig = headers.get("X-Kairos-Signature", "")
+        if sig and hmac.compare_digest(sig, _sign(secret, body)):
+            return True
         return False
 
     # ------------------------------------------------------------------

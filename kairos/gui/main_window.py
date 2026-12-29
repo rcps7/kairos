@@ -64,6 +64,7 @@ class KairosGUI(QMainWindow):
     sig_job_progress = Signal(str, str)
     sig_job_done = Signal(str, object)
     sig_job_error = Signal(str, str)
+    sig_job_cancel = Signal(str)
 
     def __init__(self, engine):
         super().__init__()
@@ -100,6 +101,13 @@ class KairosGUI(QMainWindow):
             pass
 
     def _wire_collaboration(self):
+        # Job-queue signals must be connected regardless of collaboration.
+        self.sig_job_start.connect(self._on_job_start)
+        self.sig_job_chunk.connect(self._on_job_chunk)
+        self.sig_job_progress.connect(self._on_job_progress)
+        self.sig_job_done.connect(self._on_job_done)
+        self.sig_job_error.connect(self._on_job_error)
+        self.sig_job_cancel.connect(self._on_job_cancel)
         collab = getattr(self.engine, "collab", None)
         if not collab:
             return
@@ -115,11 +123,6 @@ class KairosGUI(QMainWindow):
         self.engine.on_collab_video = lambda s, d: self.sig_collab_video.emit(d)
         self.sig_collab_llm_task.connect(self._on_collab_llm_task)
         self.sig_collab_video.connect(self._on_collab_video)
-        self.sig_job_start.connect(self._on_job_start)
-        self.sig_job_chunk.connect(self._on_job_chunk)
-        self.sig_job_progress.connect(self._on_job_progress)
-        self.sig_job_done.connect(self._on_job_done)
-        self.sig_job_error.connect(self._on_job_error)
 
     def _on_collab_incoming(self, req):
         dlg = IncomingRequestDialog(req, self)
@@ -1421,6 +1424,7 @@ class KairosGUI(QMainWindow):
             on_progress=lambda jid, t: self.sig_job_progress.emit(jid, t),
             on_done=lambda jid, r: self.sig_job_done.emit(jid, r),
             on_error=lambda jid, e: self.sig_job_error.emit(jid, str(e)),
+            on_cancel=lambda jid: self.sig_job_cancel.emit(jid),
         )
 
     def _submit_job(self, runner, label, pending=None, on_done=None, on_error=None,
@@ -1479,6 +1483,14 @@ class KairosGUI(QMainWindow):
             self.speak_reply(str(result))
         self._job_finished(jid)
 
+    def _on_job_cancel(self, jid):
+        entry = self._job_meta.pop(jid, None)
+        if entry and entry["bubble"]:
+            entry["bubble"].set_text("Cancelled.")
+        elif entry:
+            self._append_bubble("Kairos", "Cancelled.", "system", TEXT_GREY)
+        self._job_finished(jid)
+
     def _on_job_error(self, jid, err):
         entry = self._job_meta.pop(jid, None)
         msg = err if err.startswith("[Error]") else f"[Error] {err}"
@@ -1526,7 +1538,10 @@ class KairosGUI(QMainWindow):
                 progress=lambda t: emit_progress(t))
             return res.get("text", "")
 
-        self._submit_job(run, label, pending=f"{label}...", kind="chat")
+        # No top "pending" bubble for Plan/Execute: progress/plan bubbles are
+        # appended chronologically first, then the final answer appears last.
+        self._submit_job(run, label, pending=None, kind="chat",
+                         voice=getattr(self, "_voice_reply", False))
 
     def send_message(self):
         text = self.chat_input.text().strip()

@@ -25,8 +25,12 @@ def _root(base=None) -> Path:
 
 
 def _within(base: Path, target: Path) -> bool:
+    base = base.resolve()
     target = target.resolve()
-    return target == base or base in target.parents
+    try:
+        return target == base or target.is_relative_to(base)
+    except AttributeError:
+        return target == base or base in target.parents
 
 
 def run_sql(sql: str, files=None, root=None, limit: int = 200) -> str:
@@ -37,6 +41,11 @@ def run_sql(sql: str, files=None, root=None, limit: int = 200) -> str:
         raise PermissionError("Only read-only SELECT/WITH/EXPLAIN queries are allowed.")
     if _WRITE_RE.search(sql):
         raise PermissionError("Query contains a disallowed (write/DDL) keyword.")
+    if re.search(r"\b(?:read_(?:csv|parquet|json|text|blob|ndjson)[a-z_]*|"
+                 r"parquet_scan|sqlite_scan|postgres_scan|httpfs|glob)\s*\(",
+                 sql, re.I):
+        raise PermissionError(
+            "Direct file-reading functions are not allowed; register files instead.")
 
     base = _root(root)
     for lit in re.findall(r"'([^']*)'", sql):

@@ -31,9 +31,46 @@ class LLMClient:
         p = provider or {}
         if p.get("local") is True:
             return True
-        url = str(p.get("api_url") or "").lower()
-        return any(h in url for h in ("127.0.0.1", "localhost", "0.0.0.0",
-                                      "11434", "1234", "8080"))
+        try:
+            from urllib.parse import urlparse
+            host = (urlparse(str(p.get("api_url") or "")).hostname or "").lower()
+        except Exception:
+            host = ""
+        if host in ("localhost", "0.0.0.0", "::1", "::"):
+            return True
+        try:
+            import ipaddress
+            return ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
+
+    @staticmethod
+    def _first_message(data) -> dict:
+        if not isinstance(data, dict):
+            raise RuntimeError("LLM returned an invalid response.")
+        choices = data.get("choices") or []
+        if not choices:
+            raise RuntimeError("LLM returned an empty response (no choices).")
+        first = choices[0] if isinstance(choices[0], dict) else {}
+        msg = first.get("message")
+        return msg if isinstance(msg, dict) else {}
+
+    def _set_usage(self, pid: str, model, data, prompt_text: str,
+                   completion_text: str):
+        try:
+            u = (data or {}).get("usage") or {}
+            pt = int(u.get("prompt_tokens") or 0)
+            ct = int(u.get("completion_tokens") or 0)
+            if not pt:
+                pt = max(1, len(prompt_text or "") // 4)
+            if not ct:
+                ct = max(1, len(completion_text or "") // 4)
+            self._usage_local.last_usage = {
+                "provider": pid, "model": model,
+                "prompt_tokens": pt, "completion_tokens": ct,
+            }
+        except Exception:
+            self._usage_local.last_usage = None
 
     @staticmethod
     def _headers(provider: dict) -> dict:
@@ -179,20 +216,9 @@ class LLMClient:
         if resp.status_code >= 400:
             raise RuntimeError(f"LLM error {resp.status_code} ({pid}): {resp.text[:500]}")
         data = resp.json()
-        content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
-        self._usage_local.last_usage = None
-        try:
-            u = data.get("usage") or {}
-            pt = int(u.get("prompt_tokens") or 0)
-            ct = int(u.get("completion_tokens") or 0)
-            self._usage_local.last_usage = {
-                "provider": pid,
-                "model": model or p.get("model"),
-                "prompt_tokens": pt or max(1, (len(user_prompt) + len(system_prompt)) // 4),
-                "completion_tokens": ct or max(1, len(content or "") // 4),
-            }
-        except Exception:
-            self._usage_local.last_usage = None
+        content = self._first_message(data).get("content", "") or ""
+        self._set_usage(pid, model or p.get("model"), data,
+                        f"{system_prompt}{user_prompt}", content)
         return content
 
     def generate_with_images(self, user_prompt: str, image_paths, system_prompt: str = "You are a helpful assistant.", provider_id: str = None, model: str = None) -> str:
@@ -224,7 +250,10 @@ class LLMClient:
         if resp.status_code >= 400:
             raise RuntimeError(f"LLM error {resp.status_code} ({pid}): {resp.text[:500]}")
         data = resp.json()
-        return data.get("choices", [{}])[0].get("message", {}).get("content", "")
+        content = self._first_message(data).get("content", "") or ""
+        self._set_usage(pid, model or p.get("model"), data,
+                        f"{system_prompt}{user_prompt}", content)
+        return content
 
     def generate_messages(self, messages, tools=None, provider_id=None, model=None):
         """Low-level chat with an explicit message list; supports native tools."""
@@ -239,17 +268,13 @@ class LLMClient:
         if resp.status_code >= 400:
             raise RuntimeError(f"LLM error {resp.status_code} ({pid}): {resp.text[:500]}")
         data = resp.json()
-        self._usage_local.last_usage = None
-        try:
-            u = data.get("usage") or {}
-            self._usage_local.last_usage = {
-                "provider": pid, "model": model or p.get("model"),
-                "prompt_tokens": int(u.get("prompt_tokens") or 0) or 1,
-                "completion_tokens": int(u.get("completion_tokens") or 0) or 1,
-            }
-        except Exception:
-            self._usage_local.last_usage = None
-        return data.get("choices", [{}])[0].get("message", {}) or {}
+        msg = self._first_message(data)
+        content = msg.get("content") or ""
+        if not isinstance(content, str):
+            content = json.dumps(content)
+        self._set_usage(pid, model or p.get("model"), data,
+                        json.dumps(messages)[:8000], content)
+        return msg
 
     def stream_text(self, user_prompt: str, system_prompt: str = "You are a helpful assistant.",
                     provider_id: str = None, model: str = None):
@@ -266,30 +291,43 @@ class LLMClient:
             "stream": True,
         }
         self._usage_local.last_usage = None
-        with self.client.stream("POST", p["api_url"], headers=headers, json=payload) as r:
-            if r.status_code >= 400:
-                r.read()
-                raise RuntimeError(f"LLM error {r.status_code} ({pid}): {r.text[:300]}")
-            for line in r.iter_lines():
-                if not line or not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if data == "[DONE]":
-                    break
-                try:
-                    obj = json.loads(data)
-                except Exception:
-                    continue
-                u = obj.get("usage")
-                if u:
-                    self._usage_local.last_usage = {
-                        "provider": pid, "model": model or p.get("model"),
-                        "prompt_tokens": int(u.get("prompt_tokens") or 0) or 1,
-                        "completion_tokens": int(u.get("completion_tokens") or 0) or 1,
-                    }
-                ch = (obj.get("choices", [{}])[0].get("delta", {}) or {}).get("content")
-                if ch:
-                    yield ch
+        got_usage = False
+        out_chars = 0
+        try:
+            with self.client.stream("POST", p["api_url"], headers=headers, json=payload) as r:
+                if r.status_code >= 400:
+                    r.read()
+                    raise RuntimeError(f"LLM error {r.status_code} ({pid}): {r.text[:300]}")
+                for line in r.iter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        obj = json.loads(data)
+                    except Exception:
+                        continue
+                    u = obj.get("usage") if isinstance(obj, dict) else None
+                    if isinstance(u, dict) and u:
+                        got_usage = True
+                        self._usage_local.last_usage = {
+                            "provider": pid, "model": model or p.get("model"),
+                            "prompt_tokens": int(u.get("prompt_tokens") or 0) or 1,
+                            "completion_tokens": int(u.get("completion_tokens") or 0) or 1,
+                        }
+                    choices = obj.get("choices") if isinstance(obj, dict) else None
+                    if not choices:
+                        continue
+                    first = choices[0] if isinstance(choices[0], dict) else {}
+                    ch = (first.get("delta") or {}).get("content") if isinstance(first.get("delta"), dict) else None
+                    if ch:
+                        out_chars += len(ch)
+                        yield ch
+        finally:
+            if not got_usage:
+                self._set_usage(pid, model or p.get("model"), {},
+                                f"{system_prompt}{user_prompt}", "x" * out_chars)
 
     def close(self):
         self.client.close()

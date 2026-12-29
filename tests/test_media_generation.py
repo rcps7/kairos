@@ -197,7 +197,8 @@ def test_toolkit_execute_generate_video(monkeypatch, tmp_path):
 
 def test_media_tools_only_advertised_when_configured():
     class _E:
-        config = {"agent": {"image": {"enabled": True, "api_url": "https://x"},
+        config = {"agent": {"image": {"enabled": True, "api_url": "https://x",
+                                      "api_key": "k"},
                             "video": {"enabled": False, "api_url": ""}}}
 
         def can(self, cap):

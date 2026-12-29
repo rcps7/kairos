@@ -105,12 +105,18 @@ def _install_root() -> str:
 
 def _child_env():
     sysroot = os.environ.get("SystemRoot", "")
-    return {
+    env = {
         "SystemRoot": sysroot,
         "PATH": os.path.join(sysroot, "System32") if sysroot else "",
         "TEMP": tempfile.gettempdir(),
         "TMP": tempfile.gettempdir(),
     }
+    # Non-secret profile paths are needed for Python/pathlib on Windows.
+    for key in ("USERPROFILE", "HOME", "HOMEDRIVE", "HOMEPATH",
+                "APPDATA", "LOCALAPPDATA"):
+        if os.environ.get(key):
+            env[key] = os.environ[key]
+    return env
 
 
 def pump_rpc(proc, engine, timeout: float = 30.0, permissions=None) -> str:

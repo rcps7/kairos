@@ -90,7 +90,16 @@ class SkillBundleManager:
 
         with tempfile.TemporaryDirectory(prefix="kairos_skill_bundle_") as tmp:
             tmp_path = Path(tmp)
-            safety.safe_extract(bundle_path, tmp_path)
+            import uuid as _uuid
+            verified = tmp_path / f"verified-{_uuid.uuid4().hex}.zip"
+            verified.write_bytes(raw)
+            try:
+                safety.safe_extract(verified, tmp_path)
+            finally:
+                try:
+                    verified.unlink(missing_ok=True)
+                except Exception:
+                    pass
             manifests = list(tmp_path.rglob("skill.json"))
             if len(manifests) != 1:
                 raise BundleError("Bundle must contain exactly one skill.json.")
@@ -100,8 +109,13 @@ class SkillBundleManager:
                     json.loads(manifests[0].read_text(encoding="utf-8")))
             except Exception as e:
                 raise BundleError(f"Invalid skill manifest: {e}") from e
-            entry = (root / manifest["entrypoint"]).resolve()
-            if not str(entry).startswith(str(root.resolve())) or not entry.is_file():
+            root_resolved = root.resolve()
+            entry = (root_resolved / manifest["entrypoint"]).resolve()
+            try:
+                inside = entry.is_relative_to(root_resolved)
+            except AttributeError:
+                inside = root_resolved in entry.parents or entry == root_resolved
+            if not inside or not entry.is_file():
                 raise BundleError("Manifest entrypoint is missing or escapes the bundle.")
             if self.is_revoked(manifest["name"], digest):
                 raise BundleError("This skill bundle has been revoked.")
@@ -143,9 +157,23 @@ class SkillBundleManager:
         return out
 
     def uninstall(self, name: str, version: str = None) -> bool:
-        base = self.packages / str(name).lower()
+        from kairos.skills.manifest import _VERSION_RE
+        if not safety.safe_id(str(name or "").lower()):
+            return False
+        base = (self.packages / str(name).lower()).resolve()
+        root = self.packages.resolve()
+        try:
+            if base.parent != root:
+                return False
+        except Exception:
+            return False
         if version:
-            target = base / version
+            ver = str(version)
+            if not _VERSION_RE.match(ver):
+                return False
+            target = (base / ver).resolve()
+            if target.parent != base:
+                return False
             if target.exists():
                 shutil.rmtree(target)
                 return True

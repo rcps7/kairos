@@ -18,7 +18,7 @@ from PySide6.QtGui import QPainter, QColor, QPen
 from PySide6.QtWidgets import QWidget
 
 # Persistent TTS engine: pyttsx3.init() is slow (~1-2s), so reuse one engine.
-_tts_lock = threading.Lock()
+_tts_lock = threading.RLock()
 _tts_engine = None
 _tts_available = True
 

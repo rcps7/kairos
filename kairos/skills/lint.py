@@ -69,9 +69,22 @@ def run_tests(path, timeout: int = 120) -> dict:
     if not tests.is_dir():
         return {"ok": True, "lint": lint, "output": "no tests directory"}
     try:
+        import os
+        import tempfile
+        env = {
+            "SystemRoot": os.environ.get("SystemRoot", ""),
+            "PATH": os.environ.get("PATH", ""),
+            "TEMP": tempfile.gettempdir(),
+            "TMP": tempfile.gettempdir(),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        for key in ("USERPROFILE", "HOME", "HOMEDRIVE", "HOMEPATH",
+                    "APPDATA", "LOCALAPPDATA"):
+            if os.environ.get(key):
+                env[key] = os.environ[key]
         r = subprocess.run([sys.executable, "-m", "pytest", "-q", str(tests)],
                            capture_output=True, text=True, timeout=timeout,
-                           cwd=str(path.parent))
+                           cwd=str(path.parent), env=env)
         return {"ok": r.returncode == 0, "lint": lint,
                 "output": (r.stdout + r.stderr)[-4000:]}
     except Exception as e:

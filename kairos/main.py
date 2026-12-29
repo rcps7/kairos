@@ -26,6 +26,7 @@ from kairos.tools import (build_tool_protocol, format_tool_results, parse_tool_c
 from kairos.email_client import EmailClient
 from kairos.faults import KairosApplication, CrashReporter, install_exception_hooks
 from kairos.gui.main_window import KairosGUI
+from kairos.gui.common import KairosDialog
 from kairos.learning import ErrorMemory, reflect
 from kairos.jobstore import JobStore
 from kairos.log_setup import setup_logging
@@ -111,7 +112,7 @@ def _end_engine_activity(engine):
 
 RETENTION_INTERVAL_SECONDS = 7 * 24 * 60 * 60  # weekly
 HEARTBEAT_INTERVAL_SECONDS = 5
-MAX_TOOL_ROUNDS = 3
+MAX_TOOL_ROUNDS = 6
 
 
 class KairosEngine:
@@ -123,6 +124,21 @@ class KairosEngine:
         # heartbeat (or double-run scheduled tasks / bind duplicate ports).
         self.headless = headless
         self._started_at = time.time()
+        # Threading primitives must exist before any background service starts.
+        self._loop = None
+        self._thread = None
+        self._retention_thread = None
+        self._heartbeat_thread = None
+        self._stop_event = threading.Event()
+        self._heartbeat_stop = threading.Event()
+        self._in_chat = False  # legacy flag (diagnostics only)
+        self._chat_local = threading.local()  # per-thread re-entrancy guard
+        self._llm_gate = threading.RLock()  # serialise provider calls process-wide
+        self._extract_busy = threading.Event()
+        self.main_thread_caller = None  # set by the GUI for UI-opening skills
+        self._activity_lock = threading.Lock()
+        self._active_ops = 0
+        self._last_activity = time.time()
         try:
             from kairos.win_runtime import ensure_vc_runtime
             ensure_vc_runtime()
@@ -186,7 +202,6 @@ class KairosEngine:
             self.scheduler_loop = SchedulerLoop(
                 self, self.scheduler,
                 int((self.config.get("scheduler", {}) or {}).get("poll_seconds", 5)))
-            self.scheduler_loop.start()
         self.predictive_store = PredictiveStore()
         self.mirofish = MiroFishClient(self.config.get("mirofish", {}).get("base_url", "http://localhost:5001"))
         self.quick_predictor = QuickPredictor(self)
@@ -209,20 +224,6 @@ class KairosEngine:
         self.remote_manager = None
         if not headless:
             self._init_remote()
-        self._loop = None
-        self._thread = None
-        self._retention_thread = None
-        self._heartbeat_thread = None
-        self._stop_event = threading.Event()
-        self._heartbeat_stop = threading.Event()
-        self._in_chat = False  # legacy flag (diagnostics only)
-        self._chat_local = threading.local()  # per-thread re-entrancy guard
-        self._llm_gate = threading.RLock()  # serialise provider calls process-wide
-        self._extract_busy = threading.Event()
-        self.main_thread_caller = None  # set by the GUI for UI-opening skills
-        self._activity_lock = threading.Lock()
-        self._active_ops = 0
-        self._last_activity = time.time()
         self.self_heal = None
         try:
             from kairos.self_heal import SelfHealService
@@ -232,6 +233,11 @@ class KairosEngine:
         if not headless:
             self._write_pid()
             self._start_heartbeat()
+            try:
+                if self.scheduler_loop:
+                    self.scheduler_loop.start()
+            except Exception:
+                logger.exception("Failed to start scheduler.")
             try:
                 if (self.config.get("workflows", {}) or {}).get("enabled", True):
                     daily = ((self.config.get("proactivity", {}) or {})
@@ -393,7 +399,13 @@ class KairosEngine:
         return True
 
     def reload_llm(self):
+        old = getattr(self, "llm", None)
         self.llm = LLMClient()
+        try:
+            if old is not None:
+                old.close()
+        except Exception:
+            pass
 
     # ---- LLM ----
     def ask_llm(self, prompt: str, provider_id: str = None, system_prompt: str = None,
@@ -712,6 +724,24 @@ class KairosEngine:
             self.record_error("playbook.save", "could not save playbook")
             return None
 
+    def _usable_vision_providers(self) -> list:
+        out = []
+        try:
+            providers = self.list_providers()
+        except Exception:
+            providers = []
+        for pid in providers:
+            try:
+                if not self.llm.is_vision(pid):
+                    continue
+                req = getattr(self.llm, "_require_provider", None)
+                if callable(req):
+                    req(pid)
+                out.append(pid)
+            except Exception:
+                continue
+        return out
+
     def generate_with_images(self, prompt: str, image_paths, provider_id: str = None,
                              system_prompt: str = None, use_character: bool = True) -> str:
         """Vision call that respects the active agent character."""
@@ -719,10 +749,21 @@ class KairosEngine:
             system_prompt = self.current_system_prompt(system_prompt)
         if not system_prompt:
             system_prompt = "You are a helpful assistant."
+        pid = provider_id or getattr(self.llm, "active_provider", None)
+        try:
+            bstat = self.budget_status(pid, None)
+            if bstat.get("blocked"):
+                raise RuntimeError(f"Token budget exceeded ({bstat.get('scope')}).")
+        except RuntimeError:
+            raise
+        except Exception:
+            pass
         with self._llm_gate:
-            return self.llm.generate_with_images(
+            result = self.llm.generate_with_images(
                 prompt, image_paths, system_prompt=system_prompt, provider_id=provider_id
             )
+        self._record_usage("chat.vision")
+        return result
 
     # ---- Agent Characters ----
     def current_system_prompt(self, extra: str = None, with_tools: bool = False) -> str:
@@ -735,17 +776,25 @@ class KairosEngine:
         base = self.characters.active().get("system_prompt") or GENERAL_PROMPT
         parts = [base]
         if with_tools:
-            extra = []
+            extra_tools = []
             try:
                 from kairos import imagegen, videogen
                 if imagegen.enabled():
-                    extra.append("generate_image")
+                    extra_tools.append("generate_image")
                 if videogen.enabled():
-                    extra.append("generate_video")
+                    extra_tools.append("generate_video")
+            except Exception:
+                pass
+            try:
+                agent_cfg = self.config.get("agent", {}) or {}
+                if agent_cfg.get("allow_file_write", True):
+                    extra_tools.extend(["write_file", "read_file", "list_dir"])
+                if self.can("artifacts"):
+                    extra_tools.append("write_document")
             except Exception:
                 pass
             parts.append(build_tool_protocol(self.characters.capabilities(),
-                                             extra_tools=extra))
+                                             extra_tools=extra_tools))
         try:
             index = self.skill_index()
         except Exception:
@@ -803,6 +852,30 @@ class KairosEngine:
         self.characters.set_root(self.config.get("storage_root", ""))
         self.active_character = self.characters.active_id
         return self.characters.list()
+
+    def reload_storage(self) -> list:
+        """Re-point every storage-root-backed component after a setting change."""
+        self.config = load_config()
+        root = self.config.get("storage_root", "")
+        try:
+            self.media.close()
+        except Exception:
+            pass
+        try:
+            self.media = MediaStore(root)
+        except Exception:
+            logger.exception("Could not reload media store.")
+        try:
+            self.skills = SkillManager(
+                self._skills_dir(),
+                error_sink=lambda context, exc: self.record_error(context, exc))
+        except Exception:
+            logger.exception("Could not reload skills from the new storage root.")
+        try:
+            self.downloader = MediaDownloader(self.media)
+        except Exception:
+            logger.exception("Could not reload media downloader.")
+        return self.reload_characters()
 
     def create_character(self, name: str, description: str = "", system_prompt: str = None,
                          icon: str = "", disclaimer: str = None, capabilities=None,
@@ -966,8 +1039,15 @@ class KairosEngine:
             pid = self.pending.add(proposal, source=source, kind=kind)
             self._notify_pending(pid, proposal)
             return {"pending": pid, "entities": len(proposal["entities"])}
+        if not getattr(self.graph, "available", False):
+            return None
         try:
-            self.graph.upsert(proposal.get("entities"), proposal.get("relations"), proposal.get("memory"))
+            res = self.graph.upsert(proposal.get("entities"),
+                                    proposal.get("relations"),
+                                    proposal.get("memory"))
+            if isinstance(res, dict) and res.get("ok") is False:
+                self.record_error("graph.store", res.get("error", "upsert failed"))
+                return None
         except Exception as e:
             self.record_error("graph.store", e)
             return None
@@ -1080,13 +1160,18 @@ class KairosEngine:
 
     def approve_pending_graph(self, pid: str) -> bool:
         item = self.pending.get(pid)
-        if not item:
+        if not item or item.get("status") != "pending":
+            return False
+        if not self.graph or not getattr(self.graph, "available", False):
             return False
         payload = item.get("payload", {})
         try:
-            if self.graph:
-                self.graph.upsert(payload.get("entities"), payload.get("relations"),
-                                  payload.get("memory"))
+            res = self.graph.upsert(payload.get("entities"),
+                                    payload.get("relations"),
+                                    payload.get("memory"))
+            if isinstance(res, dict) and res.get("ok") is False:
+                self.record_error("graph.store", res.get("error", "upsert failed"))
+                return False
         except Exception as e:
             self.record_error("graph.store", e)
             return False
@@ -1270,7 +1355,7 @@ class KairosEngine:
             # Vision: if images are present and a vision provider exists, answer
             # in one call (no tool loop).
             if images:
-                vis = [p for p in self.list_providers() if self.llm.is_vision(p)]
+                vis = self._usable_vision_providers()
                 if vis:
                     answer = self.generate_with_images(
                         user_content, images, provider_id=vis[0]
@@ -1314,6 +1399,7 @@ class KairosEngine:
         protocol — used by Execute mode.
         """
         reply = ""
+        had_results = False
         for _ in range(MAX_TOOL_ROUNDS):
             if cancel_event is not None and cancel_event.is_set():
                 return "(cancelled)"
@@ -1336,12 +1422,15 @@ class KairosEngine:
                     return "(cancelled)"
                 if progress:
                     try:
-                        progress(f"Running tool: {call.name} "
-                                 f"{call.query or call.url}".strip())
+                        detail = (call.query or call.url or call.prompt
+                                  or str(call.args.get("path") or "")
+                                  or str(call.args.get("name") or ""))
+                        progress(f"Running tool: {call.name} {detail}".strip())
                     except Exception:
                         pass
                 results.append((call, guardrails.wrap_untrusted(
                     call.name, self._run_tool(call))))
+            had_results = True
 
             conversation = (
                 f"{conversation}\n\nASSISTANT TOOL REQUEST:\n{reply}\n\n"
@@ -1350,10 +1439,21 @@ class KairosEngine:
                 "results above. Do not emit more tool tags unless essential."
             )
 
-        # Rounds exhausted: return whatever prose we have.
+        # Rounds exhausted: ask once more for a plain final answer (no tools)
+        # so gathered tool results are not thrown away.
         clean, _ = parse_tool_calls(reply)
         if clean:
             return clean
+        if had_results:
+            try:
+                return self.ask_llm(
+                    f"{conversation}\n\nTOOL LIMIT REACHED. Do not call any "
+                    "more tools. Give the best final answer now using the tool "
+                    "results above.",
+                    provider_id=provider_id, model=model,
+                    task="executor" if full_tools else "chat")
+            except Exception:
+                pass
         return ("I gathered some information but could not finish the answer. "
                 "Please refine your request or try again.")
 
@@ -1383,7 +1483,7 @@ class KairosEngine:
                                 f"{history}\n\nCURRENT USER MESSAGE:\n{user_content}")
             _write_conversation_message(self, cid, "user", prompt, attachments=attachment_paths)
             if images:
-                vis = [p for p in self.list_providers() if self.llm.is_vision(p)]
+                vis = self._usable_vision_providers()
                 if vis:
                     answer = self.generate_with_images(user_content, images,
                                                        provider_id=vis[0])
@@ -1392,11 +1492,68 @@ class KairosEngine:
                     return
 
             system = self.current_system_prompt(with_tools=True)
+
+            def _provider_stream():
+                try:
+                    chain = self.provider_chain("chat")
+                    if not isinstance(chain, (list, tuple)):
+                        chain = []
+                except Exception:
+                    chain = []
+                if not chain:
+                    pid = getattr(self.llm, "active_provider", None)
+                    chain = [pid] if isinstance(pid, str) and pid else [None]
+                last_error = None
+                for pid in chain:
+                    model = None
+                    bstat = {}
+                    if isinstance(pid, str) and pid:
+                        try:
+                            bstat = self.budget_status(pid, model)
+                        except Exception:
+                            bstat = {}
+                    if bstat.get("blocked"):
+                        last_error = RuntimeError(
+                            f"Token budget exceeded ({bstat.get('scope')}).")
+                        continue
+                    if bstat.get("warning"):
+                        logger.warning("Token budget at %s/%s (%s).",
+                                       bstat.get("used"), bstat.get("limit"),
+                                       bstat.get("scope"))
+                    started = False
+                    try:
+                        gate = getattr(self, "_llm_gate", None)
+                        if gate is not None and hasattr(type(gate), "__enter__"):
+                            with gate:
+                                for piece in self.llm.stream_text(
+                                        user_content, system_prompt=system,
+                                        provider_id=pid):
+                                    started = True
+                                    yield piece
+                        else:
+                            for piece in self.llm.stream_text(
+                                    user_content, system_prompt=system,
+                                    provider_id=pid):
+                                started = True
+                                yield piece
+                        return
+                    except Exception as exc:
+                        try:
+                            self.record_error(f"llm.stream:{pid}", exc)
+                        except Exception:
+                            pass
+                        if started:
+                            raise
+                        logger.warning("Provider '%s' stream failed; trying fallback: %s",
+                                       pid, exc)
+                        last_error = exc
+                raise last_error or RuntimeError("All LLM providers failed.")
+
             buf = []
             emitted = 0
             tool_mode = False
             got = False
-            for piece in self.llm.stream_text(user_content, system_prompt=system):
+            for piece in _provider_stream():
                 got = True
                 buf.append(piece)
                 if tool_mode:
@@ -1416,11 +1573,25 @@ class KairosEngine:
                     yield text[emitted:safe_len]
                     emitted = safe_len
 
+            if got:
+                self._record_usage("chat.stream")
             text = "".join(buf)
             if tool_mode:
                 clean, calls = parse_tool_calls(text)
                 if calls:
-                    answer = self._tool_loop(f"{user_content}\n\n{text}")
+                    # Execute the streamed tool request(s) immediately, then
+                    # hand the results to the tool loop for the final answer.
+                    results = []
+                    for call in calls:
+                        results.append((call, guardrails.wrap_untrusted(
+                            call.name, self._run_tool(call))))
+                    conversation = (
+                        f"{user_content}\n\nASSISTANT TOOL REQUEST:\n{text}\n\n"
+                        f"{format_tool_results(results)}\n\n"
+                        "Now answer the user's original question using the tool "
+                        "results above. Do not emit more tool tags unless essential."
+                    )
+                    answer = self._tool_loop(conversation)
                     _write_conversation_message(self, cid, "assistant", answer)
                     yield answer
                     return
@@ -1437,7 +1608,6 @@ class KairosEngine:
                 if len(text) > emitted:
                     yield text[emitted:]
                 _write_conversation_message(self, cid, "assistant", text)
-            self._record_usage("chat.stream")
         except Exception as e:
             self.record_error("chat.stream", e)
             try:
@@ -1459,18 +1629,53 @@ class KairosEngine:
         messages = [{"role": "system", "content": system},
                     {"role": "user", "content": user_content}]
         reply = ""
-        pid = getattr(self.llm, "active_provider", None)
-        model = ((getattr(self.llm, "providers", {}) or {}).get(pid, {}) or {}).get("model")
-        bstat = self.budget_status(pid, model)
-        if bstat.get("blocked"):
-            raise RuntimeError(f"Token budget exceeded ({bstat.get('scope')}).")
+
+        def _native_generate():
+            try:
+                chain = self.provider_chain("chat")
+                if not isinstance(chain, (list, tuple)):
+                    chain = []
+            except Exception:
+                chain = []
+            if not chain:
+                active = getattr(self.llm, "active_provider", None)
+                chain = [active] if active else []
+            last_error = None
+            for pid in chain:
+                model = ((getattr(self.llm, "providers", {}) or {})
+                         .get(pid, {}) or {}).get("model")
+                try:
+                    bstat = self.budget_status(pid, model)
+                    if bstat.get("blocked"):
+                        last_error = RuntimeError(
+                            f"Token budget exceeded ({bstat.get('scope')}).")
+                        continue
+                except Exception:
+                    pass
+                try:
+                    gate = getattr(self, "_llm_gate", None)
+                    if gate is not None and hasattr(type(gate), "__enter__"):
+                        with gate:
+                            msg = self.llm.generate_messages(
+                                messages, tools=tools, provider_id=pid, model=model)
+                    else:
+                        msg = self.llm.generate_messages(
+                            messages, tools=tools, provider_id=pid, model=model)
+                    self._record_usage("chat.tools")
+                    return msg
+                except Exception as exc:
+                    last_error = exc
+                    try:
+                        self.record_error(f"chat.native_tools:{pid}", exc)
+                    except Exception:
+                        pass
+            raise last_error or RuntimeError("All LLM providers failed.")
+
         for _ in range(MAX_TOOL_ROUNDS):
             if cancel_event is not None and cancel_event.is_set():
                 return "(cancelled)"
             try:
-                with self._llm_gate:
-                    msg = self.llm.generate_messages(messages, tools=tools)
-                    self._record_usage("chat.tools")
+                msg = _native_generate()
             except Exception as exc:
                 agent_cfg = self.config.get("agent", {}) or {}
                 if agent_cfg.get("native_tools_fallback", True):
@@ -1482,6 +1687,13 @@ class KairosEngine:
             calls = msg.get("tool_calls") or []
             reply = msg.get("content") or reply
             if not calls:
+                # Some providers/models put DSML or XML tool-call markup in
+                # ``content`` instead of structured ``tool_calls``; detect it
+                # and run the text-protocol loop rather than showing raw markup.
+                _, text_calls = parse_tool_calls(reply or "")
+                if text_calls:
+                    return self._tool_loop(user_content, progress=progress,
+                                           cancel_event=cancel_event)
                 return reply or ""
             messages.append({"role": "assistant", "content": msg.get("content") or "",
                              "tool_calls": calls})
@@ -1615,6 +1827,30 @@ class KairosEngine:
             'call <tool name="describe_tool">{"name":"TOOL_NAME"}</tool> to get its '
             "full parameter schema. Available tools:\n" + "\n".join(lines)
         )
+        # Make the allowed file root explicit so the model writes files with
+        # write_file instead of claiming it cannot access the filesystem.
+        try:
+            from kairos import toolkit as _tk
+            root = _tk._file_root()
+            allow_write = bool((self.config.get("agent", {}) or {}).get(
+                "allow_file_write", True))
+            if allow_write:
+                advanced += (
+                    "\n\nFILESYSTEM\n"
+                    f"Allowed file root: {root}\n"
+                    "Create/modify files with "
+                    '<tool name="write_file">{"path":"relative/path.txt",'
+                    '"content":"..."}</tool> (relative paths resolve inside the '
+                    "allowed root; absolute paths inside it are accepted). Read "
+                    "with read_file and list with list_dir. Use write_file "
+                    "whenever the user asks to create/save/edit a file; never "
+                    "reply that you cannot write files without calling it.")
+            else:
+                advanced += (
+                    "\n\nFILESYSTEM\nFile writes are disabled "
+                    "(agent.allow_file_write=false).")
+        except Exception:
+            pass
         return f"{base}\n\n{advanced}"
 
     def run_agent(self, prompt: str, mode: str = None, attachment_paths=None,
@@ -1652,6 +1888,8 @@ class KairosEngine:
                 context = f"{context}\n\n{g}" if context else g
         _write_conversation_message(self, cid, "user", prompt, attachments=attachment_paths)
 
+        if progress:
+            progress("Planning...")
         steps = self._decompose(prompt, context)
         plan_id = self.plan_create(prompt, steps)
         if progress:
@@ -1808,7 +2046,8 @@ class KairosEngine:
         try:
             route = self.role_route("planner")
             raw = self.ask_llm(prompt, use_character=False,
-                               provider_id=route["provider"], model=route["model"])
+                               provider_id=route["provider"], model=route["model"],
+                               task="planner")
             data = structured.extract_json(raw)
             if not isinstance(data, dict):
                 return {"ok": True, "issue": "", "correction": ""}
@@ -2515,6 +2754,14 @@ class KairosEngine:
         self.predictive_store.close()
         self.mirofish.close()
         try:
+            self.knowledge.close()
+        except Exception:
+            pass
+        try:
+            self.media.close()
+        except Exception:
+            pass
+        try:
             if self.graph:
                 self.graph.close()
         except Exception:
@@ -2658,7 +2905,7 @@ def fallback_models(provider_id: str, provider: dict = None) -> list:
     return models
 
 
-class SetupDialog(QDialog):
+class SetupDialog(KairosDialog):
     """First-run setup wizard with skippable Telegram and a provider dropdown."""
 
     def __init__(self, parent=None):

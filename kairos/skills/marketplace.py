@@ -21,12 +21,11 @@ class MarketplaceError(RuntimeError):
 
 def verify_index(index_path, signature_path=None, pubkey_pem=None) -> dict:
     raw = Path(index_path).read_bytes()
-    if signature_path:
-        if not release_signing.verify_bytes(raw, Path(signature_path).read_bytes(),
-                                            pubkey_pem):
-            raise MarketplaceError("Marketplace index signature is invalid.")
-    elif pubkey_pem is None:
+    if not signature_path:
         raise MarketplaceError("Marketplace index signature is required.")
+    if not release_signing.verify_bytes(raw, Path(signature_path).read_bytes(),
+                                        pubkey_pem):
+        raise MarketplaceError("Marketplace index signature is invalid.")
     try:
         data = json.loads(raw.decode("utf-8"))
     except Exception as e:
@@ -58,10 +57,11 @@ def install_entry(manager, entry: dict, bundle_path, signature_path=None,
     path = Path(bundle_path)
     raw = path.read_bytes()
     expected = str(entry.get("sha256") or "").lower()
-    if expected:
-        actual = hashlib.sha256(raw).hexdigest()
-        if actual != expected:
-            raise MarketplaceError("Marketplace bundle sha256 mismatch.")
+    if not expected:
+        raise MarketplaceError("Marketplace entry is missing a sha256 digest.")
+    actual = hashlib.sha256(raw).hexdigest()
+    if actual != expected:
+        raise MarketplaceError("Marketplace bundle sha256 mismatch.")
     return manager.install(path, signature_path, allow_unsigned=allow_unsigned,
                            trusted=trusted, pubkey_pem=pubkey_pem)
 

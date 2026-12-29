@@ -24,14 +24,8 @@ DEFAULT_KEY_FILE = Path.home() / ".kairos" / "release_signing_key.pem"
 
 
 def load_public_key_pem() -> str:
-    env = None
-    try:
-        import os
-        env = os.environ.get("KAIROS_RELEASE_PUBKEY")
-    except Exception:
-        env = None
-    if env:
-        return env
+    # Always use the pinned key shipped in the repository. Do not allow an
+    # environment variable to replace the trust anchor in production.
     try:
         return PUBKEY_FILE.read_text(encoding="utf-8")
     except Exception:
@@ -77,16 +71,21 @@ def generate_keypair(key_path=None) -> str:
     kp = Path(key_path) if key_path else DEFAULT_KEY_FILE
     key = Ed25519PrivateKey.generate()
     kp.parent.mkdir(parents=True, exist_ok=True)
-    kp.write_bytes(key.private_bytes(
-        serialization.Encoding.PEM,
-        serialization.PrivateFormat.PKCS8,
-        serialization.NoEncryption(),
-    ))
+    import os as _os
+    fd = _os.open(str(kp), _os.O_WRONLY | _os.O_CREAT | _os.O_TRUNC, 0o600)
     try:
-        from kairos import safety
-        safety.restrict_file(str(kp))
-    except Exception:
-        pass
+        with _os.fdopen(fd, "wb") as f:
+            f.write(key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            ))
+    finally:
+        try:
+            from kairos import safety
+            safety.restrict_file(str(kp))
+        except Exception:
+            pass
     return key.public_key().public_bytes(
         serialization.Encoding.PEM,
         serialization.PublicFormat.SubjectPublicKeyInfo,
