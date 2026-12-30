@@ -23,23 +23,6 @@ from kairos.gui.voice_widgets import VoiceWorker, SpeakWorker, VoiceMeter, MoodI
 from kairos.characters_presets import ALL_CAPABILITIES, CAPABILITY_LABELS
 from kairos import updater
 
-# ---------------------------------------------------------------------------
-# Colour palette (dark theme + fluorescent green accents + grey-white buttons)
-# ---------------------------------------------------------------------------
-BG_DARK = "#0d1117"
-BG_PANEL = "#161b22"
-BG_INPUT = "#1c2128"
-BG_BUTTON = "#2d333b"
-BG_BUTTON_HOVER = "#3a4149"
-GREEN = "#00ff66"
-GREEN_DIM = "#00b84d"
-TEXT = "#e6edf3"
-TEXT_GREY = "#9aa5b1"
-BORDER = "#30363d"
-RED = "#ff4d4d"
-
-
-
 from .common import *  # noqa
 from .common import _merge_save, _dialog_style, _MainThreadInvoker  # noqa
 

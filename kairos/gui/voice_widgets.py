@@ -177,7 +177,7 @@ class VoiceMeter(QWidget):
         h = self.height()
 
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#1c2128"))
+        p.setBrush(QColor("#0e151d"))
         p.drawRoundedRect(0, 0, w, h, 6, 6)
 
         if self._level <= 0.001:
@@ -198,13 +198,13 @@ class VoiceMeter(QWidget):
 # Mood indicator (animated orb)
 # ---------------------------------------------------------------------------
 MOOD_COLORS = {
-    "idle": QColor("#586069"),
-    "listening": QColor("#00d4ff"),
-    "thinking": QColor("#ff9f1c"),
-    "deep_thinking": QColor("#ff3b30"),
-    "speaking": QColor("#00ff66"),
-    "success": QColor("#00ff66"),
-    "error": QColor("#ff3b30"),
+    "idle": QColor("#657586"),
+    "listening": QColor("#58a6ff"),
+    "thinking": QColor("#e3b341"),
+    "deep_thinking": QColor("#f05252"),
+    "speaking": QColor("#3ddc84"),
+    "success": QColor("#3ddc84"),
+    "error": QColor("#f05252"),
 }
 
 
@@ -234,7 +234,7 @@ class MoodIndicator(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        c = MOOD_COLORS.get(self._mood, QColor("#586069"))
+        c = MOOD_COLORS.get(self._mood, QColor("#657586"))
         cx = self.width() / 2
         cy = self.height() / 2
         radius = self.width() / 2 - 3

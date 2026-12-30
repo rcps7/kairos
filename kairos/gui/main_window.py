@@ -1,5 +1,6 @@
 import html
 import math
+import os
 import sys
 import time
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
@@ -24,25 +25,9 @@ from kairos.characters_presets import ALL_CAPABILITIES, CAPABILITY_LABELS
 from kairos.jobs import Job, JobQueue
 from kairos import updater
 
-# ---------------------------------------------------------------------------
-# Colour palette (dark theme + fluorescent green accents + grey-white buttons)
-# ---------------------------------------------------------------------------
-BG_DARK = "#0d1117"
-BG_PANEL = "#161b22"
-BG_INPUT = "#1c2128"
-BG_BUTTON = "#2d333b"
-BG_BUTTON_HOVER = "#3a4149"
-GREEN = "#00ff66"
-GREEN_DIM = "#00b84d"
-TEXT = "#e6edf3"
-TEXT_GREY = "#9aa5b1"
-BORDER = "#30363d"
-RED = "#ff4d4d"
-
-
-
 from .common import *  # noqa
-from .common import _merge_save, _dialog_style, _MainThreadInvoker  # noqa
+from .common import (_merge_save, _dialog_style, _MainThreadInvoker, style_button,
+                     make_section_title, make_hint, ChatComposer, app_stylesheet)  # noqa
 from .widgets import *  # noqa
 from .widgets import _format_response  # noqa
 from .workers import *  # noqa
@@ -88,7 +73,7 @@ class KairosGUI(QMainWindow):
         self.sig_collab_connected.connect(self._on_collab_connected)
         self.sig_collab_chat.connect(self._on_collab_chat)
         self.sig_collab_event.connect(lambda t: self.statusBar().showMessage(t, 5000))
-        self.setWindowTitle("KAIROS  -  Self-Evolving AI Agent")
+        self.setWindowTitle("Kairos \u2014 Self-Evolving AI Agent")
         self.resize(1280, 800)
         self.setMinimumSize(960, 600)
         self.apply_stylesheet()
@@ -256,78 +241,113 @@ class KairosGUI(QMainWindow):
     # Stylesheet
     # ------------------------------------------------------------------
     def apply_stylesheet(self):
-        self.setStyleSheet(f"""
+        self.setStyleSheet(app_stylesheet() + f"""
             QMainWindow {{ background-color: {BG_DARK}; }}
-            QWidget {{ background-color: {BG_DARK}; color: {TEXT}; }}
-            QMenuBar {{
+            QSplitter::handle {{ background-color: {BORDER}; width: 2px; }}
+            QSplitter::handle:hover {{ background-color: {GREEN_DIM}; }}
+            QWidget#leftRail {{
                 background-color: {BG_PANEL};
-                color: {TEXT};
-                border-bottom: 1px solid {BORDER};
-                font-family: 'Segoe UI', sans-serif;
+                border-right: 1px solid {BORDER};
             }}
-            QMenuBar::item {{ padding: 6px 14px; background: transparent; }}
-            QMenuBar::item:selected {{ background-color: {BG_BUTTON_HOVER}; color: {GREEN}; }}
-            QMenu {{
-                background-color: {BG_PANEL};
-                color: {TEXT};
+            QWidget#chatPanel {{ background-color: {BG_DARK}; }}
+            QScrollArea#chatScroll {{
+                background-color: {BG_DARK};
                 border: 1px solid {BORDER};
+                border-radius: 10px;
             }}
-            QMenu::item {{ padding: 6px 24px; }}
-            QMenu::item:selected {{ background-color: {BG_BUTTON_HOVER}; color: {GREEN}; }}
-            QToolBar {{
-                background-color: {BG_PANEL};
-                border-bottom: 1px solid {BORDER};
-                spacing: 6px;
-                padding: 4px;
-            }}
-            QStatusBar {{ background-color: {BG_PANEL}; color: {TEXT_GREY}; border-top: 1px solid {BORDER}; }}
-            QSplitter::handle {{ background-color: {BORDER}; width: 1px; }}
-            QTextEdit, QListWidget {{
+            QWidget#chatContainer {{ background-color: {BG_DARK}; }}
+            QFrame#headerBar {{
                 background-color: {BG_PANEL};
                 border: 1px solid {BORDER};
-                border-radius: 6px;
-                color: {TEXT};
-                font-family: 'Consolas', monospace;
+                border-radius: 10px;
             }}
-            QTextEdit:focus, QListWidget:focus {{ border: 1px solid {GREEN}; }}
-            QLineEdit {{
-                background-color: {BG_INPUT};
+            QFrame#welcomeCard {{
+                background-color: {BG_PANEL};
+                border: 1px solid {BORDER};
+                border-radius: 12px;
+            }}
+            QFrame#composerCard {{
+                background-color: {BG_PANEL};
+                border: 1px solid {BORDER};
+                border-radius: 10px;
+            }}
+            QLabel#eyebrow {{
                 color: {GREEN};
-                border: 1px solid {BORDER};
-                border-radius: 6px;
-                padding: 8px 10px;
-                font-family: 'Consolas', monospace;
+                font-size: 8pt;
+                font-weight: 700;
+                letter-spacing: 2px;
             }}
-            QLineEdit:focus {{ border: 1px solid {GREEN}; }}
-            QPushButton {{
+            QLabel#consoleTitle {{
+                color: {TEXT};
+                font-size: 15pt;
+                font-weight: 700;
+            }}
+            QLabel#systemStatus {{ color: {TEXT_MUTED}; font-size: 8.5pt; }}
+            QLabel#panelTitle {{
+                color: {TEXT_MUTED};
+                font-size: 8pt;
+                font-weight: 700;
+                letter-spacing: 1.5px;
+            }}
+            QLabel#panelHint {{ color: {TEXT_MUTED}; font-size: 8.5pt; }}
+            QLabel#welcomeTitle {{ color: {TEXT}; font-size: 15pt; font-weight: 700; }}
+            QLabel#modeHint {{ color: {GREEN}; font-size: 8.5pt; font-weight: 600; }}
+            QListWidget#skillsList {{ background: transparent; border: none; padding: 0; }}
+            QListWidget#skillsList::item {{
                 background-color: {BG_BUTTON};
                 color: {TEXT};
                 border: 1px solid {BORDER};
-                border-radius: 5px;
-                padding: 7px 16px;
+                border-radius: 8px;
+                padding: 6px 3px;
                 font-family: 'Segoe UI', sans-serif;
+                font-size: 8.5pt;
             }}
-            QPushButton:hover {{ background-color: {BG_BUTTON_HOVER}; color: {GREEN}; }}
-            QPushButton:pressed {{ background-color: {GREEN_DIM}; color: {BG_DARK}; }}
-            QListWidget::item {{ padding: 8px; border-radius: 4px; }}
-            QListWidget::item:hover {{ background-color: {BG_BUTTON_HOVER}; }}
-            QListWidget::item:selected {{
+            QListWidget#skillsList::item:hover {{
+                background-color: {BG_BUTTON_HOVER};
+                border-color: {GREEN_DIM};
+                color: {GREEN};
+            }}
+            QListWidget#skillsList::item:selected {{
                 background-color: {GREEN_DIM};
                 color: {BG_DARK};
+                border-color: {GREEN};
             }}
-            QGroupBox {{
+            QListWidget#skillsList::item:disabled {{
+                color: {TEXT_MUTED};
+                background-color: {BG_PANEL};
+                border-color: {BORDER};
+            }}
+            QPushButton#customSkillBtn {{ text-align: left; padding: 7px 10px; }}
+            QPushButton#sendButton {{ min-width: 84px; }}
+            QPushButton#updateBtn, QPushButton#mobileBtn {{
+                padding: 2px 10px;
+                min-height: 14px;
+                font-size: 8.5pt;
+                border-radius: 5px;
+            }}
+            QPushButton#suggestionBtn {{
+                background-color: {BG_BUTTON};
                 border: 1px solid {BORDER};
-                border-radius: 6px;
-                margin-top: 10px;
+                border-radius: 8px;
+                padding: 8px 12px;
+                color: {TEXT};
+                text-align: left;
+            }}
+            QPushButton#suggestionBtn:hover {{
+                border-color: {GREEN_DIM};
                 color: {GREEN};
-                font-weight: bold;
+                background-color: {BG_BUTTON_HOVER};
+            }}
+            QPlainTextEdit#chatComposer {{
+                background-color: {BG_INPUT};
+                border: 1px solid {BORDER};
+                border-radius: 8px;
+                padding: 9px 10px;
                 font-family: 'Segoe UI', sans-serif;
+                font-size: 10pt;
+                color: {TEXT};
             }}
-            QGroupBox::title {{
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 4px;
-            }}
+            QPlainTextEdit#chatComposer:focus {{ border-color: {GREEN}; }}
         """)
 
     # ------------------------------------------------------------------
@@ -339,6 +359,8 @@ class KairosGUI(QMainWindow):
         self._build_status_bar()
 
         splitter = QSplitter(Qt.Horizontal)
+        splitter.setHandleWidth(2)
+        splitter.setChildrenCollapsible(False)
 
         # A single compact tool rail + a wide console. Quick actions and system
         # status live in the console header, so the old third column is gone.
@@ -392,17 +414,17 @@ class KairosGUI(QMainWindow):
         file_menu.addAction(kill_action)
 
         edit_menu = menubar.addMenu("&Edit")
-        edit_menu.addAction("LLM Providers", self.open_provider_dialog)
-        edit_menu.addAction("Storage Settings", self.open_storage_dialog)
-        edit_menu.addAction("Email Settings", self.open_email_dialog)
+        edit_menu.addAction("LLM Providers\u2026", self.open_provider_dialog)
+        edit_menu.addAction("Storage Settings\u2026", self.open_storage_dialog)
+        edit_menu.addAction("Email Settings\u2026", self.open_email_dialog)
         edit_menu.addAction("Telegram Settings\u2026", self.open_telegram_dialog)
-        edit_menu.addAction("MiroFish Settings", self.open_mirofish_dialog)
+        edit_menu.addAction("MiroFish Settings\u2026", self.open_mirofish_dialog)
         edit_menu.addSeparator()
-        edit_menu.addAction("Peripheral Control", self.open_peripheral_dialog)
+        edit_menu.addAction("Peripheral Control\u2026", self.open_peripheral_dialog)
         self._peripheral_action = edit_menu.actions()[-1]
-        edit_menu.addAction("Retention (Delete Expired)", self.open_retention_dialog)
+        edit_menu.addAction("Retention (Delete Expired)\u2026", self.open_retention_dialog)
         edit_menu.addSeparator()
-        self._skills_action = edit_menu.addAction("Skills", self.open_skill_dialog)
+        self._skills_action = edit_menu.addAction("Skills\u2026", self.open_skill_dialog)
         edit_menu.addAction("Agent Character\u2026", self.open_character_dialog)
         edit_menu.addAction("Knowledge Graph\u2026", self.open_graph_dialog)
         edit_menu.addAction("Pending Knowledge\u2026", self.open_pending_dialog)
@@ -413,7 +435,7 @@ class KairosGUI(QMainWindow):
                                                   self.open_mobile_remote_dialog)
 
         tools_menu = menubar.addMenu("&Tools")
-        tools_menu.addAction("Predictive Engine", self.open_predict_dialog)
+        tools_menu.addAction("Predictive Engine\u2026", self.open_predict_dialog)
         self._designer_action = tools_menu.addAction("Browser Agent\u2026",
                                                      self.open_designer_dialog)
         tools_menu.addAction("Drawings & Design\u2026", self.open_artifacts_dialog)
@@ -446,14 +468,12 @@ class KairosGUI(QMainWindow):
         help_menu = menubar.addMenu("&Help")
         help_menu.addAction("About Kairos", self.show_about)
 
-        # --- Top-right update button ---
+        # --- Update control (added to the lower-left status bar) ---
         self.update_btn = QPushButton("Check for updates")
+        self.update_btn.setObjectName("updateBtn")
         self.update_btn.setCursor(Qt.PointingHandCursor)
-        self.update_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {BG_BUTTON}; color: {TEXT}; "
-            f"border: 1px solid {BORDER}; border-radius: 4px; padding: 3px 10px; margin-right: 6px; }}"
-            f"QPushButton:hover {{ background-color: {BG_BUTTON_HOVER}; color: {GREEN}; }}"
-        )
+        self.update_btn.setToolTip("Check for and install Kairos updates")
+        style_button(self.update_btn, "ghost")
         self.update_btn.clicked.connect(self.on_update_button)
         self._update_info = None
 
@@ -478,7 +498,7 @@ class KairosGUI(QMainWindow):
 
     def _check_updates(self, silent=True):
         self._update_silent = silent
-        self.update_btn.setText("Checking...")
+        self.update_btn.setText("Checking\u2026")
         self.update_btn.setEnabled(False)
         self._update_worker = UpdateCheckWorker()
         self._update_worker.result.connect(self._on_update_result)
@@ -498,22 +518,17 @@ class KairosGUI(QMainWindow):
 
         if info.get("error"):
             self.update_btn.setText("Check for updates")
+            style_button(self.update_btn, "ghost")
             if not self._update_silent:
                 QMessageBox.information(self, "Updates", f"Could not check for updates:\n{info['error']}")
             return
 
         if info.get("update_available"):
-            self.update_btn.setText("⬆ Update available")
-            self.update_btn.setStyleSheet(
-                f"QPushButton {{ background-color: {GREEN_DIM}; color: {BG_DARK}; font-weight: bold; "
-                f"border: 1px solid {GREEN}; border-radius: 4px; padding: 3px 10px; margin-right: 6px; }}"
-            )
+            self.update_btn.setText("Update available")
+            style_button(self.update_btn, "primary")
         else:
-            self.update_btn.setText("✓ Up to date")
-            self.update_btn.setStyleSheet(
-                f"QPushButton {{ background-color: {BG_BUTTON}; color: {TEXT_GREY}; "
-                f"border: 1px solid {BORDER}; border-radius: 4px; padding: 3px 10px; margin-right: 6px; }}"
-            )
+            self.update_btn.setText("Up to date")
+            style_button(self.update_btn, "ghost")
 
     def _confirm_and_install(self, info):
         msg = (
@@ -534,7 +549,7 @@ class KairosGUI(QMainWindow):
         if not url:
             QMessageBox.warning(self, "Update", "No download is available for this release.")
             return
-        self.update_btn.setText("Downloading...")
+        self.update_btn.setText("Downloading\u2026")
         self.update_btn.setEnabled(False)
         self._dl_worker = UpdateDownloadWorker(url, info.get("asset_digest"),
                                                info.get("signature_url"))
@@ -549,7 +564,8 @@ class KairosGUI(QMainWindow):
         except Exception as e:
             QMessageBox.warning(self, "Update", f"Failed to start the updater:\n{e}")
             self.update_btn.setEnabled(True)
-            self.update_btn.setText("⬆ Update available")
+            self.update_btn.setText("Update available")
+            style_button(self.update_btn, "primary")
             return
         # Hand over to the updater batch and exit.
         from PySide6.QtWidgets import QApplication as _QApp
@@ -558,7 +574,8 @@ class KairosGUI(QMainWindow):
     def _on_update_failed(self, msg):
         QMessageBox.warning(self, "Update", f"Download failed:\n{msg}")
         self.update_btn.setEnabled(True)
-        self.update_btn.setText("⬆ Update available")
+        self.update_btn.setText("Update available")
+        style_button(self.update_btn, "primary")
 
     # ------------------------------------------------------------------
     # Toolbar
@@ -569,23 +586,24 @@ class KairosGUI(QMainWindow):
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
 
+        # The toolbar is a compact global launcher; character tools and
+        # per-character skills live in the left rail, keeping the three
+        # surfaces from repeating each other.
         actions = [
-            ("Search", "web_search", self._tool_search),
-            ("Learn URL", "learn_web", self._tool_learn),
-            ("Download", "download_media", self._tool_download),
-            ("Predict", "predict", self.open_predict_dialog),
-            ("Skills", "skills_manage", self.open_skill_dialog),
             ("Providers", None, self.open_provider_dialog),
-            ("Peripherals", "peripherals", self.open_peripheral_dialog),
             ("Character", None, self.open_character_dialog),
             ("Graph", None, self.open_graph_dialog),
             ("Browser Agent", None, self.open_designer_dialog),
             ("Self-Reflect", None, self.run_reflection),
         ]
         self._toolbar_buttons = {}
-        for label, capability, handler in actions:
+        for idx, (label, capability, handler) in enumerate(actions):
+            if idx in (3,):
+                toolbar.addSeparator()
             btn = QPushButton(label)
+            btn.setCursor(Qt.PointingHandCursor)
             btn.clicked.connect(handler)
+            style_button(btn, "ghost")
             toolbar.addWidget(btn)
             self._toolbar_buttons[label] = (btn, capability)
 
@@ -594,43 +612,40 @@ class KairosGUI(QMainWindow):
     # ------------------------------------------------------------------
     def _build_left_panel(self):
         panel = QWidget()
+        panel.setObjectName("leftRail")
         panel.setFixedWidth(250)
-        panel.setStyleSheet(
-            f"QWidget {{ background-color: {BG_PANEL}; }}"
-            f"QLabel#panelTitle {{ color: {GREEN}; font-family: 'Segoe UI', sans-serif; "
-            f"font-size: 10pt; font-weight: 600; letter-spacing: 2px; }}"
-            f"QLabel#panelHint {{ color: {TEXT_GREY}; font-family: 'Segoe UI', sans-serif; "
-            f"font-size: 8.5pt; }}"
-            f"QListWidget {{ background: transparent; border: none; outline: none; }}"
-            f"QListWidget::item {{ background-color: {BG_BUTTON}; color: {TEXT}; "
-            f"border: 1px solid {BORDER}; border-radius: 7px; padding: 6px 3px; "
-            f"font-family: 'Segoe UI', sans-serif; font-size: 8.5pt; }}"
-            f"QListWidget::item:hover {{ background-color: {BG_BUTTON_HOVER}; "
-            f"border-color: {GREEN_DIM}; color: {GREEN}; }}"
-            f"QListWidget::item:selected {{ background-color: {GREEN_DIM}; "
-            f"color: {BG_DARK}; border-color: {GREEN}; }}")
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setContentsMargins(12, 14, 10, 14)
         layout.setSpacing(8)
 
-        title = QLabel("SKILL TOOLS")
-        title.setObjectName("panelTitle")
+        eyebrow = QLabel("WORKSPACE")
+        eyebrow.setObjectName("eyebrow")
+        layout.addWidget(eyebrow)
+        title = QLabel("Tools")
+        title.setObjectName("consoleTitle")
         layout.addWidget(title)
-        subtitle = QLabel("Choose a tool or skill")
+        subtitle = QLabel("Pick a quick tool for the active character.")
         subtitle.setObjectName("panelHint")
+        subtitle.setWordWrap(True)
         layout.addWidget(subtitle)
+        layout.addSpacing(2)
+
+        tools_title = QLabel("QUICK TOOLS")
+        tools_title.setObjectName("panelTitle")
+        layout.addWidget(tools_title)
 
         self.skills_list = QListWidget()
+        self.skills_list.setObjectName("skillsList")
         self.skills_list.setViewMode(QListView.IconMode)
         self.skills_list.setFlow(QListView.LeftToRight)
         self.skills_list.setWrapping(True)
         self.skills_list.setResizeMode(QListView.Adjust)
         self.skills_list.setMovement(QListView.Static)
-        self.skills_list.setSpacing(3)
+        self.skills_list.setSpacing(2)
         self.skills_list.setUniformItemSizes(True)
-        self.skills_list.setGridSize(QSize(100, 44))
-        self.skills_list.setMinimumHeight(236)
-        self.skills_list.setMaximumHeight(268)
+        self.skills_list.setGridSize(QSize(104, 42))
+        self.skills_list.setMinimumHeight(222)
+        self.skills_list.setMaximumHeight(236)
         self.skills_list.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.skills_list.addItems([
             "Web Search",
@@ -645,7 +660,7 @@ class KairosGUI(QMainWindow):
         ])
         for i in range(self.skills_list.count()):
             item = self.skills_list.item(i)
-            item.setSizeHint(QSize(100, 40))
+            item.setSizeHint(QSize(100, 38))
             item.setTextAlignment(Qt.AlignCenter)
         self.skills_list.itemClicked.connect(self._on_skill_clicked)
         self.skills_list.setToolTip("Tools available to the active character")
@@ -662,23 +677,26 @@ class KairosGUI(QMainWindow):
             "Create / View Skills": "skills_manage",
         }
 
+        layout.addWidget(make_divider())
+
         # --- Custom skills as clickable buttons ---
         custom_title = QLabel("MY SKILLS")
         custom_title.setObjectName("panelTitle")
         layout.addWidget(custom_title)
 
         self.custom_skills_container = QWidget()
+        self.custom_skills_container.setStyleSheet("background: transparent;")
         self.custom_skills_layout = QVBoxLayout(self.custom_skills_container)
         self.custom_skills_layout.setContentsMargins(0, 0, 0, 0)
-        self.custom_skills_layout.setSpacing(4)
+        self.custom_skills_layout.setSpacing(6)
 
         self.custom_skills_scroll = QScrollArea()
         self.custom_skills_scroll.setWidgetResizable(True)
         self.custom_skills_scroll.setWidget(self.custom_skills_container)
         self.custom_skills_scroll.setFrameShape(QFrame.NoFrame)
+        self.custom_skills_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         layout.addWidget(self.custom_skills_scroll, 1)
 
-        layout.addStretch()
         self.refresh_skill_buttons()
         return panel
 
@@ -692,10 +710,9 @@ class KairosGUI(QMainWindow):
 
         skills = self.engine.list_skills()
         if not skills:
-            lbl = QLabel("No custom skills yet.\nUse 'Create / View Skills'.")
-            lbl.setStyleSheet(f"color: {TEXT_GREY}; font-family: 'Segoe UI', sans-serif;")
-            lbl.setWordWrap(True)
+            lbl = make_hint("No custom skills yet.\nUse \u201cCreate / View Skills\u201d to add one.")
             self.custom_skills_layout.addWidget(lbl)
+            self.custom_skills_layout.addStretch(1)
             return
 
         for skill in skills:
@@ -705,22 +722,18 @@ class KairosGUI(QMainWindow):
             except Exception:
                 ok = True
             btn = QPushButton(name)
+            btn.setObjectName("customSkillBtn")
+            btn.setCursor(Qt.PointingHandCursor)
             btn.setToolTip(skill.get("description", name) if ok else "Not available for the active character")
             btn.setEnabled(ok)
-            btn.setStyleSheet(
-                f"QPushButton {{ background-color: {BG_BUTTON}; color: {TEXT}; "
-                f"border: 1px solid {BORDER}; border-radius: 4px; padding: 6px 8px; "
-                f"text-align: left; font-family: 'Segoe UI', sans-serif; }}"
-                f"QPushButton:hover {{ background-color: {BG_BUTTON_HOVER}; color: {GREEN}; }}"
-                f"QPushButton:pressed {{ background-color: {GREEN_DIM}; color: {BG_DARK}; }}"
-                f"QPushButton:disabled {{ color: {TEXT_GREY}; }}"
-            )
+            style_button(btn, "secondary")
             btn.clicked.connect(lambda checked=False, n=name: self._run_skill_button(n))
             btn.setContextMenuPolicy(Qt.CustomContextMenu)
             btn.customContextMenuRequested.connect(
                 lambda pos, n=name: self._skill_button_menu(n, pos)
             )
             self.custom_skills_layout.addWidget(btn)
+        self.custom_skills_layout.addStretch(1)
 
     def _skill_button_menu(self, name, pos):
         menu = QMenu(self)
@@ -765,59 +778,115 @@ class KairosGUI(QMainWindow):
             on_error=lambda j, e: self._append_bubble(f"Skill {name} error", e, "system", RED),
             kind="skill")
 
+    def _build_welcome_state(self):
+        card = QFrame()
+        card.setObjectName("welcomeCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(26, 24, 26, 24)
+        layout.setSpacing(8)
+
+        eyebrow = QLabel("READY WHEN YOU ARE")
+        eyebrow.setObjectName("eyebrow")
+        layout.addWidget(eyebrow)
+
+        title = QLabel("Start a conversation")
+        title.setObjectName("welcomeTitle")
+        layout.addWidget(title)
+
+        hint = make_hint(
+            "Ask a question, attach a document, or choose Plan or Execute mode "
+            "for multi-step work. Press Enter to send and Shift+Enter for a new line."
+        )
+        layout.addWidget(hint)
+        layout.addSpacing(6)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        suggestions = [
+            "Summarize a document",
+            "Plan a multi-step task",
+            "Explain a concept",
+        ]
+        for text in suggestions:
+            btn = QPushButton(text)
+            btn.setObjectName("suggestionBtn")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda checked=False, t=text: self._use_suggestion(t))
+            row.addWidget(btn)
+        row.addStretch()
+        layout.addLayout(row)
+        return card
+
+    def _use_suggestion(self, text):
+        self.chat_input.setText(text)
+        self.chat_input.setFocus()
+        cursor = self.chat_input.textCursor()
+        cursor.movePosition(QTextCursor.End)
+        self.chat_input.setTextCursor(cursor)
+
     def _build_chat_panel(self):
         self._mode = "chat"
+        self.attachments = []
         panel = QWidget()
+        panel.setObjectName("chatPanel")
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(10)
 
-        header = QHBoxLayout()
-        title = QLabel("CONSOLE")
-        title.setStyleSheet(
-            f"color: {GREEN}; font-weight: 600; font-size: 10pt; "
-            f"letter-spacing: 3px; font-family: 'Segoe UI', sans-serif;")
+        # --- Header bar: identity, system status, queue, actions, mood ---
+        header_card = QFrame()
+        header_card.setObjectName("headerBar")
+        header = QHBoxLayout(header_card)
+        header.setContentsMargins(14, 10, 14, 10)
+        header.setSpacing(10)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(1)
+        eyebrow = QLabel("KAIROS CONSOLE")
+        eyebrow.setObjectName("eyebrow")
+        title = QLabel("Console")
+        title.setObjectName("consoleTitle")
+        self.system_status = QLabel("System: -")
+        self.system_status.setObjectName("systemStatus")
+        self.system_status.setToolTip("Active character, provider and storage")
+        title_col.addWidget(eyebrow)
+        title_col.addWidget(title)
+        title_col.addWidget(self.system_status)
+        header.addLayout(title_col)
+        header.addStretch()
+
         self.pending_label = QLabel("")
         self.pending_label.setStyleSheet(
-            f"color: {GREEN_DIM}; font-weight: 600; font-family: 'Segoe UI', sans-serif;")
+            f"color: {GREEN}; font-weight: 600; font-family: 'Segoe UI', sans-serif;")
         self.queue_label = QLabel("")
-        self.queue_label.setStyleSheet(
-            f"color: {TEXT_GREY}; font-family: 'Segoe UI', sans-serif;")
-        self.system_status = QLabel("System: -")
-        self.system_status.setStyleSheet(
-            f"color: {TEXT_GREY}; font-family: 'Segoe UI', sans-serif; font-size: 9pt;")
-        self.system_status.setToolTip("Active character, provider and storage")
+        self.queue_label.setObjectName("systemStatus")
         self.quick_actions_btn = QToolButton()
+        self.quick_actions_btn.setObjectName("quickActions")
         self.quick_actions_btn.setText("Quick Actions")
         self.quick_actions_btn.setPopupMode(QToolButton.InstantPopup)
         self.quick_actions_btn.setCursor(Qt.PointingHandCursor)
-        self.quick_actions_btn.setStyleSheet(
-            f"QToolButton {{ background-color: {BG_BUTTON}; color: {TEXT}; "
-            f"border: 1px solid {BORDER}; border-radius: 6px; padding: 4px 10px; "
-            f"font-family: 'Segoe UI', sans-serif; font-size: 9pt; }}"
-            f"QToolButton:hover {{ color: {GREEN}; border-color: {GREEN_DIM}; }}"
-            f"QToolButton::menu-indicator {{ image: none; width: 0; }}")
+        style_button(self.quick_actions_btn, "secondary")
         self._build_quick_actions_menu()
         self.mood = MoodIndicator()
-        header.addWidget(title)
-        header.addStretch()
         header.addWidget(self.queue_label)
-        header.addSpacing(12)
         header.addWidget(self.pending_label)
-        header.addSpacing(16)
-        header.addWidget(self.system_status)
-        header.addSpacing(10)
         header.addWidget(self.quick_actions_btn)
-        header.addSpacing(12)
         header.addWidget(self.mood)
-        layout.addLayout(header)
+        layout.addWidget(header_card)
 
+        # --- Scrollable conversation area + welcome state ---
         self.chat_scroll = QScrollArea()
+        self.chat_scroll.setObjectName("chatScroll")
         self.chat_scroll.setWidgetResizable(True)
         self.chat_scroll.setFrameShape(QFrame.NoFrame)
+        self.chat_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.chat_container = QWidget()
+        self.chat_container.setObjectName("chatContainer")
         self.chat_layout = QVBoxLayout(self.chat_container)
-        self.chat_layout.setContentsMargins(0, 0, 6, 0)
-        self.chat_layout.setSpacing(6)
+        self.chat_layout.setContentsMargins(14, 14, 14, 14)
+        self.chat_layout.setSpacing(10)
+        self._welcome = self._build_welcome_state()
+        self.chat_layout.addWidget(self._welcome)
         self.chat_layout.addStretch(1)
         self.chat_scroll.setWidget(self.chat_container)
         layout.addWidget(self.chat_scroll, 1)
@@ -826,83 +895,108 @@ class KairosGUI(QMainWindow):
         self.voice_meter.setVisible(False)
         layout.addWidget(self.voice_meter)
 
-        # --- Council controls ---
-        self.attachments = []
+        # --- Composer card: council, mode, input, actions ---
+        composer_card = QFrame()
+        composer_card.setObjectName("composerCard")
+        composer = QVBoxLayout(composer_card)
+        composer.setContentsMargins(12, 10, 12, 12)
+        composer.setSpacing(8)
+
         council_row = QHBoxLayout()
+        council_row.setSpacing(8)
         self.council_check = QCheckBox("Council (multi-LLM)")
         self.council_check.setToolTip("Use three LLMs that discuss, divide, and verify the task")
-        self.council_check.setStyleSheet(f"color: {TEXT}; font-family: 'Segoe UI', sans-serif;")
         council_row.addWidget(self.council_check)
         self.member_combos = []
         for i in range(3):
             combo = QComboBox()
             combo.setEnabled(False)
+            combo.setMinimumWidth(96)
             council_row.addWidget(combo)
             self.member_combos.append(combo)
         self.refresh_council_members()
         self.council_check.toggled.connect(self._toggle_council_controls)
-
         self.attachments_label = QLabel("")
-        self.attachments_label.setStyleSheet(f"color: {TEXT_GREY}; font-family: 'Segoe UI', sans-serif;")
+        self.attachments_label.setObjectName("systemStatus")
+        self.attachments_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         council_row.addStretch()
         council_row.addWidget(self.attachments_label)
-        layout.addLayout(council_row)
+        composer.addLayout(council_row)
 
-        # --- Mode controls: Chat (independent button) + Plan/Execute dropdown ---
+        # Mode controls: Chat (independent button) + Plan/Execute dropdown.
         mode_row = QHBoxLayout()
-        mode_lbl = QLabel("Mode:")
-        mode_lbl.setStyleSheet(f"color: {TEXT_GREY}; font-family: 'Segoe UI', sans-serif;")
+        mode_row.setSpacing(8)
+        mode_lbl = QLabel("Mode")
+        mode_lbl.setObjectName("panelHint")
         mode_row.addWidget(mode_lbl)
         self.chat_mode_btn = QPushButton("Chat")
         self.chat_mode_btn.setCheckable(True)
         self.chat_mode_btn.setChecked(True)
         self.chat_mode_btn.setToolTip("Normal chat (default)")
+        self.chat_mode_btn.setCursor(Qt.PointingHandCursor)
         self.chat_mode_btn.clicked.connect(self._select_chat_mode)
         mode_row.addWidget(self.chat_mode_btn)
         self.mode_combo = QComboBox()
         self.mode_combo.addItem("Plan", "plan")
         self.mode_combo.addItem("Execute", "execute")
+        self.mode_combo.setMinimumWidth(110)
         self.mode_combo.setToolTip("Plan: produce a durable plan only. "
                                    "Execute: plan, then autonomously run the steps.")
         self.mode_combo.activated.connect(self._on_mode_activated)
         mode_row.addWidget(self.mode_combo)
         self.mode_hint = QLabel("")
-        self.mode_hint.setStyleSheet(f"color: {GREEN_DIM}; font-family: 'Segoe UI', sans-serif;")
+        self.mode_hint.setObjectName("modeHint")
         mode_row.addWidget(self.mode_hint)
         mode_row.addStretch()
-        layout.addLayout(mode_row)
-        self._sync_mode_from_config()
+        composer.addLayout(mode_row)
+
+        self.chat_input = ChatComposer()
+        self.chat_input.setObjectName("chatComposer")
+        self.chat_input.setAccessibleName("Message")
+        self.chat_input.returnPressed.connect(self.send_message)
+        composer.addWidget(self.chat_input)
 
         input_row = QHBoxLayout()
-        self.chat_input = QLineEdit()
-        self.chat_input.setPlaceholderText("Type your instruction here...")
-        self.chat_input.returnPressed.connect(self.send_message)
-        self.attach_btn = QPushButton("📎 Attach")
+        input_row.setSpacing(8)
+        self.attach_btn = QPushButton("Attach")
         self.attach_btn.setToolTip("Attach files or a folder (PDF, DOCX, TXT, CSV, XLSX, images)")
+        self.attach_btn.setCursor(Qt.PointingHandCursor)
+        style_button(self.attach_btn, "secondary")
         self.attach_btn.clicked.connect(self._show_attach_menu)
         self.talk_btn = QPushButton("Talk")
         self.talk_btn.setCheckable(True)
+        self.talk_btn.setToolTip("Dictate a message with your microphone")
+        self.talk_btn.setCursor(Qt.PointingHandCursor)
+        style_button(self.talk_btn, "secondary")
         self.talk_btn.clicked.connect(self.toggle_talk)
-        self.send_btn = QPushButton("Send")
-        self.send_btn.setStyleSheet(
-            f"background-color: {GREEN_DIM}; color: {BG_DARK}; font-weight: bold;"
-        )
-        self.send_btn.clicked.connect(self.send_message)
         self.clear_btn = QPushButton("Clear")
+        self.clear_btn.setToolTip("Clear the on-screen chat (no data is deleted)")
+        self.clear_btn.setCursor(Qt.PointingHandCursor)
+        style_button(self.clear_btn, "ghost")
         self.clear_btn.clicked.connect(self.clear_chat)
-        input_row.addWidget(self.chat_input, 1)
+        self.send_btn = QPushButton("Send")
+        self.send_btn.setObjectName("sendButton")
+        self.send_btn.setToolTip("Send message (Enter)")
+        self.send_btn.setCursor(Qt.PointingHandCursor)
+        style_button(self.send_btn, "primary")
+        self.send_btn.clicked.connect(self.send_message)
         input_row.addWidget(self.attach_btn)
         input_row.addWidget(self.talk_btn)
-        input_row.addWidget(self.send_btn)
+        input_row.addStretch()
         input_row.addWidget(self.clear_btn)
-        layout.addLayout(input_row)
+        input_row.addWidget(self.send_btn)
+        composer.addLayout(input_row)
+        layout.addWidget(composer_card)
+        self._sync_mode_from_config()
 
-        # --- Provider & model selector (below the chat box) ---
+        # --- Provider & model selector ---
         model_row = QHBoxLayout()
-        m_lbl = QLabel("Model:")
-        m_lbl.setStyleSheet(f"color: {TEXT_GREY}; font-family: 'Segoe UI', sans-serif;")
+        model_row.setSpacing(8)
+        m_lbl = QLabel("Model")
+        m_lbl.setObjectName("panelHint")
         model_row.addWidget(m_lbl)
         self.provider_combo = QComboBox()
+        self.provider_combo.setMinimumWidth(120)
         self.provider_combo.setToolTip("Active LLM provider")
         self.provider_combo.currentIndexChanged.connect(self._on_provider_selected)
         model_row.addWidget(self.provider_combo)
@@ -916,9 +1010,10 @@ class KairosGUI(QMainWindow):
         model_row.addWidget(self.model_combo, 1)
         self.refresh_models_btn = QPushButton("Refresh models")
         self.refresh_models_btn.setToolTip("Fetch the latest model list from the provider")
+        self.refresh_models_btn.setCursor(Qt.PointingHandCursor)
+        style_button(self.refresh_models_btn, "ghost")
         self.refresh_models_btn.clicked.connect(self.refresh_models_clicked)
         model_row.addWidget(self.refresh_models_btn)
-        model_row.addStretch()
         layout.addLayout(model_row)
         self.reload_provider_model_controls()
 
@@ -1133,19 +1228,18 @@ class KairosGUI(QMainWindow):
 
     def _update_attachment_label(self):
         n = len(self.attachments)
-        self.attachments_label.setText(f"{n} attachment(s) attached" if n else "")
+        if not n:
+            self.attachments_label.setText("")
+            return
+        names = [os.path.basename(str(a).rstrip("\\/")) or str(a)
+                 for a in self.attachments[:3]]
+        suffix = " \u2026" if n > 3 else ""
+        self.attachments_label.setText(
+            f"Attached ({n}): " + ", ".join(names) + suffix)
 
     def _build_quick_actions_menu(self):
         """Populate the compact Quick Actions dropdown in the console header."""
         menu = QMenu(self)
-        menu.setStyleSheet(
-            f"QMenu {{ background-color: {BG_PANEL}; color: {TEXT}; "
-            f"border: 1px solid {BORDER}; padding: 4px; }}"
-            f"QMenu::item {{ padding: 6px 22px 6px 12px; border-radius: 5px; "
-            f"font-family: 'Segoe UI', sans-serif; }}"
-            f"QMenu::item:selected {{ background-color: {BG_BUTTON_HOVER}; "
-            f"color: {GREEN}; }}"
-            f"QMenu::separator {{ height: 1px; background: {BORDER}; margin: 4px 6px; }}")
         quick = [
             ("Self-Reflect", self.run_reflection),
             ("Show Lessons", self.show_lessons),
@@ -1170,20 +1264,15 @@ class KairosGUI(QMainWindow):
     def _build_status_bar(self):
         self.statusBar().showMessage("Ready")
         try:
-            self.update_btn.setStyleSheet(
-                f"QPushButton {{ background-color: transparent; color: {TEXT_GREY}; "
-                f"border: 1px solid {BORDER}; border-radius: 4px; padding: 2px 8px; "
-                f"font-family: 'Segoe UI', sans-serif; font-size: 9pt; }}"
-                f"QPushButton:hover {{ color: {GREEN}; border-color: {GREEN_DIM}; }}")
             self.statusBar().addWidget(self.update_btn)
         except Exception:
             pass
         self.mobile_btn = QPushButton("Mobile: off")
+        self.mobile_btn.setObjectName("mobileBtn")
         self.mobile_btn.setFlat(True)
         self.mobile_btn.setCursor(Qt.PointingHandCursor)
-        self.mobile_btn.setStyleSheet(
-            f"QPushButton {{ color: {TEXT_GREY}; border: none; padding: 0 8px; }}"
-            f"QPushButton:hover {{ color: {GREEN}; }}")
+        self.mobile_btn.setToolTip("Mobile & Remote access")
+        style_button(self.mobile_btn, "ghost")
         self.mobile_btn.clicked.connect(self.open_mobile_remote_dialog)
         self.statusBar().addPermanentWidget(self.mobile_btn)
         self.refresh_status_bar()
@@ -1229,8 +1318,10 @@ class KairosGUI(QMainWindow):
                     tip += f"\n{st['error']}"
             self.mobile_btn.setText(text)
             self.mobile_btn.setStyleSheet(
-                f"QPushButton {{ color: {colour}; border: none; padding: 0 8px; }}"
-                f"QPushButton:hover {{ color: {GREEN}; }}")
+                f"QPushButton#mobileBtn {{ color: {colour}; border: 1px solid transparent; "
+                f"padding: 2px 10px; background: transparent; }}"
+                f"QPushButton#mobileBtn:hover {{ color: {GREEN}; "
+                f"background-color: {BG_BUTTON_HOVER}; border-color: {BORDER}; }}")
             self.mobile_btn.setToolTip(tip)
         except Exception:
             pass
@@ -1359,7 +1450,7 @@ class KairosGUI(QMainWindow):
             desc = html.escape(r.get("description") or "").strip()
             items.append(
                 f"<b>{i}. {title}</b><br>"
-                f"<a href=\"{url}\" style=\"color:#58a6ff;\">{url}</a><br>"
+                f"<a href=\"{url}\" style=\"color:{BLUE};\">{url}</a><br>"
                 + (f"<span style=\"color:{TEXT_GREY};\">{desc}</span>" if desc else "")
             )
         return "<br>".join(items)
@@ -1389,6 +1480,9 @@ class KairosGUI(QMainWindow):
     # ------------------------------------------------------------------
     def _append_bubble(self, sender, text, role, color, raw_html=False):
         bubble = MessageBubble(self, sender, text, role, color, raw_html=raw_html)
+        welcome = getattr(self, "_welcome", None)
+        if welcome is not None:
+            welcome.setVisible(False)
         # insert before the trailing stretch item
         self.chat_layout.insertWidget(self.chat_layout.count() - 1, bubble)
         self._scroll_chat_bottom()
@@ -1400,11 +1494,15 @@ class KairosGUI(QMainWindow):
         ))
 
     def _clear_bubbles(self):
-        while self.chat_layout.count() > 1:
-            item = self.chat_layout.takeAt(0)
-            w = item.widget()
-            if w:
+        welcome = getattr(self, "_welcome", None)
+        for i in range(self.chat_layout.count() - 1, -1, -1):
+            item = self.chat_layout.itemAt(i)
+            w = item.widget() if item is not None else None
+            if w is not None and w is not welcome:
+                self.chat_layout.takeAt(i)
                 w.deleteLater()
+        if welcome is not None:
+            welcome.setVisible(True)
 
     def edit_user_message(self, text):
         self.chat_input.setText(text)
@@ -1552,7 +1650,7 @@ class KairosGUI(QMainWindow):
             return
         mode = self._current_mode()
         attachments = list(self.attachments)
-        self._append_bubble("You", text or "(attachments)", "user", "#58a6ff")
+        self._append_bubble("You", text or "(attachments)", "user", BLUE)
         if attachments:
             self._append_bubble("Attachments", "\n".join(str(a) for a in attachments), "system", GREEN)
             self.attachments = []
@@ -1560,7 +1658,7 @@ class KairosGUI(QMainWindow):
         self.chat_input.clear()
         if mode == "chat":
             self._submit_job(self._chat_runner(text, attachments), "Kairos",
-                             pending="...", kind="chat",
+                             pending="Thinking\u2026", kind="chat",
                              voice=getattr(self, "_voice_reply", False))
             return
         self._submit_agent_job(text, mode, attachments)
@@ -1577,7 +1675,7 @@ class KairosGUI(QMainWindow):
             )
         except Exception:
             pass
-        self._append_bubble("You", text, "user", "#58a6ff")
+        self._append_bubble("You", text, "user", BLUE)
         if self.attachments:
             self._append_bubble("Attachments", "\n".join(str(a) for a in self.attachments), "system", GREEN)
         attachments = list(self.attachments)
@@ -1749,7 +1847,7 @@ class KairosGUI(QMainWindow):
             if not text:
                 continue
             if role == "user":
-                self._append_bubble("You", text, "user", "#58a6ff")
+                self._append_bubble("You", text, "user", BLUE)
             elif role == "assistant":
                 self._append_bubble("Kairos", text, "kairos", GREEN)
 
@@ -1904,12 +2002,12 @@ class KairosGUI(QMainWindow):
                        f"{p.get('diagnosis', '')[:500]}\nOpen View → Self-Repair… to review."
             return ""
 
-        self._submit_job(run, "Self-Repair", pending="Analysing an idle error ...",
+        self._submit_job(run, "Self-Repair", pending="Analysing an idle error\u2026",
                          kind="system")
 
     def run_reflection(self):
         self._submit_job(lambda c, p: self.engine.reflect(), "Kairos",
-                         pending="Reflecting on recent errors ...", kind="chat")
+                         pending="Reflecting on recent errors\u2026", kind="chat")
 
     def show_lessons(self):
         lessons = self.engine.recent_lessons(5)

@@ -26,25 +26,9 @@ from kairos.gui.voice_widgets import VoiceWorker, SpeakWorker, VoiceMeter, MoodI
 from kairos.characters_presets import ALL_CAPABILITIES, CAPABILITY_LABELS
 from kairos import updater
 
-# ---------------------------------------------------------------------------
-# Colour palette (dark theme + fluorescent green accents + grey-white buttons)
-# ---------------------------------------------------------------------------
-BG_DARK = "#0d1117"
-BG_PANEL = "#161b22"
-BG_INPUT = "#1c2128"
-BG_BUTTON = "#2d333b"
-BG_BUTTON_HOVER = "#3a4149"
-GREEN = "#00ff66"
-GREEN_DIM = "#00b84d"
-TEXT = "#e6edf3"
-TEXT_GREY = "#9aa5b1"
-BORDER = "#30363d"
-RED = "#ff4d4d"
-
-
-
 from .common import *  # noqa
-from .common import _merge_save, _dialog_style, _MainThreadInvoker  # noqa
+from .common import (_merge_save, _dialog_style, _MainThreadInvoker, style_button,
+                     make_section_title, make_hint, make_divider, ChatComposer)  # noqa
 from .widgets import *  # noqa
 from .widgets import _format_response  # noqa
 from .workers import *  # noqa
@@ -74,6 +58,8 @@ class ProviderDialog(KairosDialog):
         layout.addLayout(active_row)
 
         self.provider_list = QListWidget()
+        self.provider_list.setWordWrap(True)
+        self.provider_list.setSpacing(4)
         layout.addWidget(self.provider_list)
 
         btn_row = QHBoxLayout()
@@ -200,7 +186,7 @@ class StorageDialog(KairosDialog):
         layout.setSpacing(12)
         self.path_edit = QLineEdit()
         self.path_edit.setText(self.engine.config.get("storage_root", ""))
-        self.browse_btn = QPushButton("Browse...")
+        self.browse_btn = QPushButton("Browse\u2026")
         self.browse_btn.clicked.connect(self.browse)
         row = QHBoxLayout()
         row.addWidget(self.path_edit)
@@ -744,9 +730,9 @@ class SkillDialog(KairosDialog):
         if not ok2:
             return
         description = description.strip() or name
-        self.code_edit.setPlainText("Generating skill code via LLM ...")
+        self.code_edit.setPlainText("Generating skill code via LLM\u2026")
         self._current_name = name
-        self.current_file_label.setText(f"{name}.py  (generating...)")
+        self.current_file_label.setText(f"{name}.py  (generating\u2026)")
         self.save_btn.setEnabled(False)
         self.test_btn.setEnabled(False)
         worker = SkillGenWorker(self.engine, name, description)
@@ -1432,7 +1418,7 @@ class GraphEntityDialog(KairosDialog):
         self.name_edit = QLineEdit(self.entity.get("name", ""))
         self.name_edit.setPlaceholderText("Entity name")
         self.kind_edit = QLineEdit(self.entity.get("kind", ""))
-        self.kind_edit.setPlaceholderText("person, project, concept, place...")
+        self.kind_edit.setPlaceholderText("person, project, concept, place\u2026")
         form.addRow("Name:", self.name_edit)
         form.addRow("Kind:", self.kind_edit)
         layout.addLayout(form)
@@ -1489,7 +1475,7 @@ class GraphDialog(KairosDialog):
 
         top = QHBoxLayout()
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("Search entities, relations and notes...")
+        self.search_edit.setPlaceholderText("Search entities, relations and notes\u2026")
         self.search_edit.returnPressed.connect(self.search)
         search_btn = QPushButton("Search")
         search_btn.clicked.connect(self.search)
@@ -1508,7 +1494,7 @@ class GraphDialog(KairosDialog):
         self.tree.setUniformRowHeights(True)
         self.tree.setStyleSheet(
             f"QTreeWidget {{ background-color: {BG_INPUT}; color: {TEXT}; "
-            f"alternate-background-color: #1a2029; border: 1px solid {BORDER}; "
+            f"alternate-background-color: {BG_ELEVATED}; border: 1px solid {BORDER}; "
             f"border-radius: 4px; }}"
             f"QTreeWidget::item {{ padding: 5px 4px; }}"
             f"QTreeWidget::item:selected {{ background-color: {GREEN_DIM}; "
@@ -1783,7 +1769,7 @@ class ConnectDialog(KairosDialog):
             QMessageBox.warning(self, "Kairos", "Collaboration is not enabled.")
             return
         self.connect_btn.setEnabled(False)
-        self.status.setText("Connecting (waiting for peer approval) ...")
+        self.status.setText("Connecting (waiting for peer approval)\u2026")
         self._worker = ConnectWorker(self.engine, cs)
         self._worker.ok.connect(self._ok)
         self._worker.failed.connect(self._fail)
@@ -1894,7 +1880,7 @@ class CollaborationWindow(KairosDialog):
         cl.addWidget(self.view, 1)
         row = QHBoxLayout()
         self.input = QLineEdit()
-        self.input.setPlaceholderText("Type a message...")
+        self.input.setPlaceholderText("Type a message\u2026")
         self.input.returnPressed.connect(self._send)
         send_btn = QPushButton("Send")
         send_btn.setStyleSheet(f"background-color: {GREEN_DIM}; color: {BG_DARK}; font-weight: bold;")
@@ -2080,7 +2066,7 @@ class CollaborationWindow(KairosDialog):
         self.input.clear()
 
     def _append(self, who, text):
-        color = {"me": "#58a6ff", "peer": GREEN, "system": TEXT_GREY}.get(who, TEXT)
+        color = {"me": BLUE, "peer": GREEN, "system": TEXT_GREY}.get(who, TEXT)
         label = {"me": "You", "peer": "Peer", "system": "system"}.get(who, who)
         self.view.append(f'<span style="color:{color}"><b>{label}:</b> {html.escape(text)}</span>')
 
@@ -2288,25 +2274,31 @@ class AgentSettingsDialog(KairosDialog):
         agent = cfg.get("agent", {}) or {}
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        content = QWidget()
-        _dark = QPalette(content.palette())
-        _dark.setColor(QPalette.Window, QColor(BG_DARK))
-        content.setPalette(_dark)
-        content.setAutoFillBackground(True)
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(18, 16, 18, 12)
-        layout.setSpacing(10)
-        scroll.setWidget(content)
-        outer.addWidget(scroll, 1)
+        outer.setContentsMargins(16, 14, 16, 14)
+        outer.setSpacing(10)
+
+        header_row = QHBoxLayout()
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        eyebrow = QLabel("AGENT CONFIGURATION")
+        eyebrow.setProperty("role", "eyebrow")
+        title = make_section_title("Agent Settings")
+        hint = make_hint(
+            "Control how Kairos thinks, routes models, generates media and "
+            "connects to external services. Click Save to apply changes."
+        )
+        title_col.addWidget(eyebrow)
+        title_col.addWidget(title)
+        title_col.addWidget(hint)
+        header_row.addLayout(title_col, 1)
+        outer.addLayout(header_row)
+
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        outer.addWidget(self.tabs, 1)
 
         buttons_row = QHBoxLayout()
-        buttons_row.setContentsMargins(18, 8, 18, 14)
+        buttons_row.setSpacing(8)
         outer.addLayout(buttons_row)
 
         base = QGroupBox("Agent")
@@ -2331,7 +2323,7 @@ class AgentSettingsDialog(KairosDialog):
         bf.addRow("Skill sandbox:", self.sandbox)
         bf.addRow("File root:", self.file_root)
         bf.addRow("Daily token budget (0=off):", self.daily_tokens)
-        layout.addWidget(base)
+        base_group = base
 
         routing = QGroupBox("Planner / Executor routing")
         rf = QFormLayout(routing)
@@ -2360,7 +2352,7 @@ class AgentSettingsDialog(KairosDialog):
         rf.addRow("Planner model:", self.planner_model)
         rf.addRow("Executor provider:", self.executor_provider)
         rf.addRow("Executor model:", self.executor_model)
-        layout.addWidget(routing)
+        routing_group = routing
 
         llm_routing = QGroupBox("LLM routing / local models")
         lrf = QFormLayout(llm_routing)
@@ -2382,7 +2374,7 @@ class AgentSettingsDialog(KairosDialog):
         lrf.addRow("Routing mode:", self.llm_mode)
         lrf.addRow("Fallback chain:", self.llm_chain)
         lrf.addRow(self.probe_btn)
-        layout.addWidget(llm_routing)
+        llm_routing_group = llm_routing
 
         mcp = QGroupBox("MCP")
         mf = QVBoxLayout(mcp)
@@ -2410,7 +2402,7 @@ class AgentSettingsDialog(KairosDialog):
         mf.addWidget(self.mcp_expose_res)
         mf.addWidget(self.mcp_expose_prompts)
         mf.addWidget(copy_cmd)
-        layout.addWidget(mcp)
+        mcp_group = mcp
 
         conn = QGroupBox("Connectors (tokens stored in the OS keyring)")
         cf = QFormLayout(conn)
@@ -2424,7 +2416,7 @@ class AgentSettingsDialog(KairosDialog):
         cf.addRow(self.gh_enabled); cf.addRow("GitHub token:", self.gh_token)
         cf.addRow(self.nt_enabled); cf.addRow("Notion token:", self.nt_token)
         cf.addRow(self.go_enabled); cf.addRow("Google token:", self.go_token)
-        layout.addWidget(conn)
+        conn_group = conn
 
         img = QGroupBox("Image generation")
         inf = QFormLayout(img)
@@ -2442,7 +2434,7 @@ class AgentSettingsDialog(KairosDialog):
         inf.addRow(self.img_enabled); inf.addRow("API URL:", self.img_url)
         inf.addRow("Model:", self.img_model); inf.addRow("Size:", self.img_size)
         inf.addRow("API key:", self.img_key)
-        layout.addWidget(img)
+        img_group = img
 
         vid = QGroupBox("Video generation")
         vf = QFormLayout(vid)
@@ -2463,7 +2455,7 @@ class AgentSettingsDialog(KairosDialog):
         vf.addRow("Model:", self.vid_model); vf.addRow("Size:", self.vid_size)
         vf.addRow("Duration (seconds):", self.vid_seconds)
         vf.addRow("API key:", self.vid_key)
-        layout.addWidget(vid)
+        vid_group = vid
 
         disc = QGroupBox("Discord")
         df = QFormLayout(disc)
@@ -2472,12 +2464,36 @@ class AgentSettingsDialog(KairosDialog):
         self.dc_ids = QLineEdit(", ".join(str(x) for x in dcfg.get("allowed_user_ids", [])))
         self.dc_token = QLineEdit(); self.dc_token.setEchoMode(QLineEdit.Password); self.dc_token.setPlaceholderText("Discord bot token")
         df.addRow(self.dc_enabled); df.addRow("Allowed user IDs:", self.dc_ids); df.addRow("Token:", self.dc_token)
-        layout.addWidget(disc)
+        disc_group = disc
+
+        def _page(*groups):
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            content = QWidget()
+            content.setStyleSheet("background: transparent;")
+            page_layout = QVBoxLayout(content)
+            page_layout.setContentsMargins(14, 12, 14, 12)
+            page_layout.setSpacing(12)
+            for group in groups:
+                page_layout.addWidget(group)
+            page_layout.addStretch(1)
+            scroll.setWidget(content)
+            return scroll
+
+        self.tabs.addTab(_page(base_group), "General")
+        self.tabs.addTab(_page(routing_group, llm_routing_group), "Models && Routing")
+        self.tabs.addTab(_page(img_group, vid_group), "Media")
+        self.tabs.addTab(_page(conn_group, disc_group), "Integrations")
+        self.tabs.addTab(_page(mcp_group), "Advanced")
 
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        if btns.button(QDialogButtonBox.Ok) is not None:
+            btns.button(QDialogButtonBox.Ok).setText("Save")
+            style_button(btns.button(QDialogButtonBox.Ok), "primary")
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
-        layout.addStretch()
         buttons_row.addStretch()
         buttons_row.addWidget(btns)
 
@@ -2712,7 +2728,7 @@ class PredictDialog(KairosDialog):
         # Links
         layout.addWidget(QLabel("News / social media links (one per line):"))
         self.links_edit = QTextEdit()
-        self.links_edit.setPlaceholderText("https://...\nhttps://...")
+        self.links_edit.setPlaceholderText("https://\u2026\nhttps://\u2026")
         self.links_edit.setFixedHeight(70)
         layout.addWidget(self.links_edit)
 
@@ -2769,7 +2785,7 @@ class PredictDialog(KairosDialog):
         mode = self.mode_combo.currentData()
 
         self.run_btn.setEnabled(False)
-        self.status_label.setText("Running prediction (this may take a while)...")
+        self.status_label.setText("Running prediction (this may take a while)\u2026")
         self.result_display.clear()
         self.worker = PredictWorker(self.engine, question, self.files, links, text, mode)
         self.worker.finished.connect(self._on_done)
@@ -2805,7 +2821,7 @@ class RetentionDialog(KairosDialog):
         layout.addWidget(add_header)
 
         self.add_edit = QLineEdit()
-        self.add_edit.setPlaceholderText("Type a note / fact / idea to save for later recall...")
+        self.add_edit.setPlaceholderText("Type a note / fact / idea to save for later recall\u2026")
         self.add_edit.returnPressed.connect(self._add_memory)
         add_row = QHBoxLayout()
         add_row.addWidget(self.add_edit, 1)

@@ -23,25 +23,10 @@ from kairos.gui.voice_widgets import VoiceWorker, SpeakWorker, VoiceMeter, MoodI
 from kairos.characters_presets import ALL_CAPABILITIES, CAPABILITY_LABELS
 from kairos import updater
 
-# ---------------------------------------------------------------------------
-# Colour palette (dark theme + fluorescent green accents + grey-white buttons)
-# ---------------------------------------------------------------------------
-BG_DARK = "#0d1117"
-BG_PANEL = "#161b22"
-BG_INPUT = "#1c2128"
-BG_BUTTON = "#2d333b"
-BG_BUTTON_HOVER = "#3a4149"
-GREEN = "#00ff66"
-GREEN_DIM = "#00b84d"
-TEXT = "#e6edf3"
-TEXT_GREY = "#9aa5b1"
-BORDER = "#30363d"
-RED = "#ff4d4d"
-
-
-
 from .common import *  # noqa
-from .common import _merge_save, _dialog_style, _MainThreadInvoker  # noqa
+from .common import (_merge_save, _dialog_style, _MainThreadInvoker, style_button,
+                     make_section_title, make_hint)  # noqa
+
 
 def _format_response(text: str) -> str:
     """Convert a response into HTML, preserving code blocks with indentation."""
@@ -67,7 +52,7 @@ def _format_response(text: str) -> str:
             escaped_code = escaped_code.replace("\n", "<br>")
             out.append(
                 f"<span style='font-family: Consolas, monospace; background-color: {BG_INPUT}; "
-                f"padding: 2px 4px;'>{escaped_code}</span>"
+                f"color: {TEXT}; padding: 6px 8px;'>{escaped_code}</span>"
             )
     return "".join(out)
 
@@ -84,22 +69,32 @@ class MessageBubble(QFrame):
         self.color = color
         self.raw_html = raw_html
 
+        role_styles = {
+            "user": ("#132436", "#2c4d6b", BLUE),
+            "kairos": (BG_ELEVATED, BORDER, GREEN),
+            "system": (BG_PANEL, BORDER, TEXT_MUTED),
+            "error": ("#2a1719", "#5b2a2f", RED),
+        }
+        bg, border, accent = role_styles.get(role, (BG_PANEL, BORDER, color))
+
         self.setObjectName("messageBubble")
+        self.setProperty("messageRole", role)
         self.setStyleSheet(
-            f"#messageBubble {{ background-color: {BG_PANEL}; border: 1px solid {BORDER}; "
-            f"border-radius: 6px; }}"
+            f"#messageBubble {{ background-color: {bg}; border: 1px solid {border}; "
+            f"border-left: 3px solid {accent}; border-radius: 10px; }}"
         )
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(8, 6, 8, 6)
-        outer.setSpacing(4)
+        outer.setContentsMargins(14, 9, 12, 11)
+        outer.setSpacing(5)
 
         # Header row: sender + action buttons
         header = QHBoxLayout()
-        header.setSpacing(4)
-        sender_label = QLabel(sender)
+        header.setSpacing(6)
+        sender_label = QLabel(str(sender).upper())
         sender_label.setStyleSheet(
-            f"color: {color}; font-weight: bold; font-family: 'Segoe UI', sans-serif; font-size: 12px;"
+            f"color: {accent}; font-weight: 700; font-family: 'Segoe UI', sans-serif; "
+            f"font-size: 8.5pt; letter-spacing: 1px; background: transparent;"
         )
         header.addWidget(sender_label)
         header.addStretch()
@@ -107,13 +102,13 @@ class MessageBubble(QFrame):
         self.copy_btn = None
         self.edit_btn = None
 
-        if role in ("kairos", "system"):
-            self.copy_btn = self._small_icon("⧉", "Copy")
+        if role in ("kairos", "system", "error"):
+            self.copy_btn = self._small_icon("Copy", "Copy message")
             self.copy_btn.clicked.connect(self.copy_text)
             header.addWidget(self.copy_btn)
 
         if role == "user":
-            self.edit_btn = self._small_icon("✎", "Edit")
+            self.edit_btn = self._small_icon("Edit", "Edit message")
             self.edit_btn.clicked.connect(self.edit_text)
             header.addWidget(self.edit_btn)
 
@@ -126,9 +121,15 @@ class MessageBubble(QFrame):
         self.body.setFrameShape(QFrame.NoFrame)
         self.body.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.body.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.body.setStyleSheet(
+            "QTextBrowser { background: transparent; border: none; padding: 0; "
+            f"selection-background-color: {GREEN_DIM}; selection-color: {BG_DARK}; }}"
+        )
         self.body.document().setDefaultStyleSheet(
-            f"body {{ color: {TEXT}; font-family: 'Consolas', monospace; font-size: 13pt; "
-            f"line-height: 160%; word-spacing: 2px; }}"
+            f"body {{ color: {TEXT}; font-family: 'Segoe UI', sans-serif; font-size: 10.5pt; "
+            f"line-height: 150%; word-spacing: 1px; }}"
+            f"a {{ color: {BLUE}; }} "
+            f"code, pre, span[style*='Consolas'] {{ font-family: 'Consolas', 'Cascadia Mono', monospace; }}"
         )
         self.body.setHtml(self._render())
         self.body.document().setTextWidth(600)
@@ -138,7 +139,7 @@ class MessageBubble(QFrame):
     def _render(self) -> str:
         if self.raw_html:
             return self.raw_text
-        if self.role in ("kairos", "system"):
+        if self.role in ("kairos", "system", "error"):
             return _format_response(self.raw_text)
         return html.escape(self.raw_text).replace("\n", "<br>")
 
@@ -148,21 +149,23 @@ class MessageBubble(QFrame):
             width = 600
         self.body.document().setTextWidth(width)
         height = self.body.document().size().height()
-        self.body.setFixedHeight(int(height) + 8)
+        self.body.setFixedHeight(int(height) + 10)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._adjust_height()
 
-    def _small_icon(self, glyph: str, tip: str) -> QPushButton:
-        btn = QPushButton(glyph)
+    def _small_icon(self, label: str, tip: str) -> QPushButton:
+        btn = QPushButton(label)
         btn.setToolTip(tip)
         btn.setCursor(Qt.PointingHandCursor)
-        btn.setFixedSize(22, 22)
+        btn.setFixedHeight(24)
         btn.setStyleSheet(
-            f"QPushButton {{ background-color: transparent; border: none; color: {TEXT_GREY}; "
-            f"font-size: 13px; font-family: 'Segoe UI', sans-serif; }}"
-            f"QPushButton:hover {{ color: {GREEN}; background-color: {BG_BUTTON_HOVER}; border-radius: 4px; }}"
+            f"QPushButton {{ background-color: transparent; border: 1px solid transparent; "
+            f"color: {TEXT_MUTED}; padding: 2px 8px; font-size: 8.5pt; "
+            f"font-family: 'Segoe UI', sans-serif; }}"
+            f"QPushButton:hover {{ color: {GREEN}; background-color: {BG_BUTTON_HOVER}; "
+            f"border-color: {BORDER_STRONG}; border-radius: 5px; }}"
         )
         return btn
 
@@ -188,23 +191,29 @@ class OutputDialog(KairosDialog):
         self.setStyleSheet(_dialog_style())
         self.resize(900, 700)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 14)
+        layout.setSpacing(12)
 
         self.view = QTextBrowser()
         self.view.setReadOnly(True)
         self.view.setOpenExternalLinks(True)
         self.view.document().setDefaultStyleSheet(
-            f"body {{ color: {TEXT}; font-family: 'Consolas', monospace; font-size: 12pt; "
-            f"line-height: 155%; }} pre {{ background-color: {BG_INPUT}; }}"
+            f"body {{ color: {TEXT}; font-family: 'Segoe UI', sans-serif; font-size: 10.5pt; "
+            f"line-height: 150%; }} pre, code {{ font-family: 'Consolas', monospace; }}"
         )
         self.view.setHtml(_format_response(text))
         layout.addWidget(self.view, 1)
 
         row = QHBoxLayout()
-        copy_btn = QPushButton("Copy All")
+        row.setSpacing(8)
+        copy_btn = QPushButton("Copy all")
+        style_button(copy_btn, "secondary")
         copy_btn.clicked.connect(self._copy)
-        save_btn = QPushButton("Save…")
+        save_btn = QPushButton("Save\u2026")
+        style_button(save_btn, "secondary")
         save_btn.clicked.connect(self._save)
         close_btn = QPushButton("Close")
+        style_button(close_btn, "primary")
         close_btn.clicked.connect(self.accept)
         row.addWidget(copy_btn)
         row.addWidget(save_btn)
@@ -224,5 +233,3 @@ class OutputDialog(KairosDialog):
                     f.write(self.text)
             except Exception as e:
                 QMessageBox.warning(self, "Kairos", f"Save failed: {e}")
-
-

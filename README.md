@@ -147,41 +147,50 @@ when you want visible diagnostics.
 
 ## The GUI
 
-The main window has a **dark theme with fluorescent-green text and grey-white
-buttons**, and is divided into three panes:
+The main window uses a **graphite/slate dark theme with a restrained green
+accent**, and is divided into a compact tool rail and a wide console:
 
 ```
 +--------------------------------------------------------------+
 | File  Edit  View  Window  Help         (menu bar)           |
 +--------------------------------------------------------------+
-|  SKILL TOOLS   |              CONSOLE          |   SYSTEM     |
-|  (left)        |           (chat box)          |  (right)     |
-+--------------------------------------------------------------+
-|                         status bar                           |
+|  Providers  Character  Graph  Browser Agent  Self-Reflect   |
++------------------------+-------------------------------------+
+|  WORKSPACE / Tools     |  CONSOLE header: status, queue,     |
+|  quick tools + skills  |  quick actions, mood                |
+|  (left rail)           +-------------------------------------+
+|                        |  conversation / welcome state       |
+|                        +-------------------------------------+
+|                        |  composer: attachments, mode,       |
+|                        |  message input, Send/Clear          |
++------------------------+-------------------------------------+
+|  update / mobile status               status bar            |
 +--------------------------------------------------------------+
 ```
 
-- **Left pane** — quick skill tools: Web Search, Learn From Page, Email, Downloads,
-  Peripheral Control, Self-Reflect, Create/View Skills.
-- **Center pane** — the chat console. Type instructions directly; responses appear
-  here. Search results are numbered with clickable links. A **Clear** button empties
+- **Left rail** — quick character tools in a two-column grid (Web Search, Learn
+  From Page, Email, Downloads, Peripheral Control, Predictive Engine, Browser
+  Agent, Self-Reflect, Create / View Skills) plus clickable **My Skills**.
+  Tools the active character may not use are disabled.
+- **Console header** — active character, LLM provider and skill count, queue
+  and pending-knowledge indicators, **Quick Actions** menu, and the mood orb.
+- **Chat area** — a welcome state with suggestion prompts, then role-styled
+  user/Kairos/system message bubbles with Copy and Edit actions. **Clear** empties
   only the visible chat (storage and memory are untouched).
-- **Mode selector** (beside the input) — a **Chat** button (the default, independent
-  mode) and a **Plan / Execute** dropdown. *Plan* produces a durable, step-by-step
-  plan without running it; *Execute* creates the plan and then autonomously runs
-  each step using the full toolkit (web, git, artifacts, browser, memory). The
-  choice is remembered. The **Council (multi-LLM)** checkbox, when ticked, takes
-  precedence over the mode selector.
-- **Provider & model selector** (below the chat box) — pick the active **LLM
-  provider** and its **model** from dropdowns. The model list is cached and
-  refreshed from the provider's `GET /models` endpoint; click **Refresh models**
-  to fetch the latest list, and newer models appear automatically (the active
-  provider is refreshed once a day in the background). The model box is editable,
-  so you can also type a model id.
-- **Right pane** — system status (active character, active LLM, skill count, storage
-  path), quick-action buttons, and the red **KILL SWITCH** button.
-- **Toolbar** — Search, Learn URL, Download, Skills, Providers, Peripherals,
-  Character, Self-Reflect. Tools the active character may not use are greyed out.
+- **Composer** — multiline message box: **Enter** sends, **Shift+Enter** inserts
+  a newline. **Attach** adds files or folders, **Talk** dictates speech, and
+  **Clear** resets the visible conversation.
+- **Mode selector** — a **Chat** button (default) and a **Plan / Execute**
+  dropdown. *Plan* produces a durable, step-by-step plan; *Execute* creates the
+  plan and autonomously runs each step with the full toolkit. The **Council
+  (multi-LLM)** checkbox takes precedence over the mode selector.
+- **Provider & model selector** — choose the active **LLM provider** and
+  **model**; the list is cached and refreshed from `GET /models` (click
+  **Refresh models**), and the model box is editable.
+- **Agent Settings** — organized into tabs: General, Models & Routing, Media,
+  Integrations, and Advanced.
+- **Status bar** — update check / availability control and Mobile & Remote
+  status indicator.
 
 ### Voice & mood
 

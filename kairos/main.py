@@ -26,7 +26,7 @@ from kairos.tools import (build_tool_protocol, format_tool_results, parse_tool_c
 from kairos.email_client import EmailClient
 from kairos.faults import KairosApplication, CrashReporter, install_exception_hooks
 from kairos.gui.main_window import KairosGUI
-from kairos.gui.common import KairosDialog
+from kairos.gui.common import KairosDialog, _dialog_style, style_button
 from kairos.learning import ErrorMemory, reflect
 from kairos.jobstore import JobStore
 from kairos.log_setup import setup_logging
@@ -2917,28 +2917,11 @@ class SetupDialog(KairosDialog):
         self.local_provider = False
         self.native_tools = True
 
-        self.setStyleSheet("""
-            QDialog { background-color: #0d1117; }
-            QLabel { color: #e6edf3; font-family: 'Segoe UI', sans-serif; }
-            QLineEdit, QComboBox {
-                background-color: #1c2128; color: #00ff66;
-                border: 1px solid #30363d; border-radius: 4px; padding: 6px;
-                font-family: 'Consolas', monospace;
-            }
-            QPushButton {
-                background-color: #2d333b; color: #e6edf3;
-                border: 1px solid #30363d; border-radius: 5px; padding: 7px 16px;
-                font-family: 'Segoe UI', sans-serif;
-            }
-            QPushButton:hover { background-color: #3a4149; color: #00ff66; }
-            QGroupBox {
-                border: 1px solid #30363d; border-radius: 6px; margin-top: 10px;
-                color: #00ff66; font-weight: bold; font-family: 'Segoe UI', sans-serif;
-            }
-            QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }
-        """)
+        self.setStyleSheet(_dialog_style())
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
 
         # --- Telegram (skippable) ---
         tg_box = QGroupBox("Telegram (optional)")
@@ -2948,6 +2931,7 @@ class SetupDialog(KairosDialog):
         self.tg_edit.setPlaceholderText("Bot token from @BotFather")
         self.tg_edit.setEchoMode(QLineEdit.Password)
         self.skip_tg_btn = QPushButton("Skip")
+        style_button(self.skip_tg_btn, "ghost")
         self.skip_tg_btn.clicked.connect(self._skip_telegram)
         tg_row.addWidget(self.tg_edit, 1)
         tg_row.addWidget(self.skip_tg_btn)
@@ -2980,9 +2964,10 @@ class SetupDialog(KairosDialog):
         # --- Buttons ---
         btn_row = QHBoxLayout()
         self.skip_llm_btn = QPushButton("Skip LLM")
+        style_button(self.skip_llm_btn, "ghost")
         self.skip_llm_btn.clicked.connect(self._skip_llm)
         self.finish_btn = QPushButton("Continue")
-        self.finish_btn.setStyleSheet("background-color: #00b84d; color: #0d1117; font-weight: bold;")
+        style_button(self.finish_btn, "primary")
         self.finish_btn.clicked.connect(self._finish)
         btn_row.addWidget(self.skip_llm_btn)
         btn_row.addStretch()
