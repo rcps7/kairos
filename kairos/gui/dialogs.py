@@ -569,6 +569,105 @@ class PeripheralDialog(KairosDialog):
             QMessageBox.warning(self, "Kairos", f"Read failed: {e}")
 
 
+class SkillDescriptionDialog(KairosDialog):
+    """Roomy, multiline description editor for the New Skill flow."""
+
+    def __init__(self, parent=None, skill_name: str = ""):
+        super().__init__(parent)
+        self.skill_name = str(skill_name or "").strip()
+        self._description = ""
+        self.setWindowTitle("New Skill \u2014 Description")
+        self.setStyleSheet(_dialog_style())
+        self.setMinimumSize(560, 400)
+        self.resize(700, 470)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
+
+        eyebrow = QLabel("NEW SKILL")
+        eyebrow.setProperty("role", "eyebrow")
+        layout.addWidget(eyebrow)
+
+        title = QLabel("Describe your skill")
+        title.setProperty("role", "sectionTitle")
+        title.setStyleSheet(f"color: {TEXT}; font-size: 14pt; font-weight: 600;")
+        layout.addWidget(title)
+
+        name_row = QHBoxLayout()
+        name_row.setSpacing(6)
+        name_caption = QLabel("Skill:")
+        name_caption.setProperty("role", "muted")
+        name_label = QLabel(self.skill_name or "(unnamed)")
+        name_label.setStyleSheet(
+            f"color: {GREEN}; font-weight: 600; font-family: 'Consolas', monospace;")
+        name_row.addWidget(name_caption)
+        name_row.addWidget(name_label)
+        name_row.addStretch()
+        layout.addLayout(name_row)
+
+        prompt_label = QLabel("What should this skill do?")
+        prompt_label.setStyleSheet(f"color: {TEXT}; font-weight: 600;")
+        layout.addWidget(prompt_label)
+
+        self.desc_edit = QTextEdit()
+        self.desc_edit.setAcceptRichText(False)
+        self.desc_edit.setTabChangesFocus(True)
+        self.desc_edit.setMinimumHeight(170)
+        self.desc_edit.setPlaceholderText(
+            "Describe the task in plain language, e.g. \u201cSearch the web, open the "
+            "top result, and return a bullet-point summary.\u201d"
+        )
+        self.desc_edit.setAccessibleName("Skill description")
+        self.desc_edit.setStyleSheet(
+            f"QTextEdit {{ background-color: {BG_INPUT}; color: {TEXT}; "
+            f"border: 1px solid {BORDER}; border-radius: 8px; padding: 10px 12px; "
+            f"font-family: 'Segoe UI', sans-serif; font-size: 10.5pt; "
+            f"selection-background-color: {GREEN_DIM}; selection-color: {BG_DARK}; }}"
+            f"QTextEdit:focus {{ border: 1px solid {GREEN}; }}"
+        )
+        layout.addWidget(self.desc_edit, 1)
+
+        hint = make_hint(
+            "One clear, verb-first sentence works best. For multi-step skills, list the "
+            "steps in order. No code is needed here. Press Ctrl+Enter to generate."
+        )
+        layout.addWidget(hint)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        self.cancel_btn = QPushButton("Cancel")
+        style_button(self.cancel_btn, "ghost")
+        self.cancel_btn.clicked.connect(self.reject)
+        self.generate_btn = QPushButton("Generate Skill")
+        style_button(self.generate_btn, "primary")
+        self.generate_btn.setDefault(True)
+        self.generate_btn.clicked.connect(self.accept)
+        buttons.addStretch()
+        buttons.addWidget(self.cancel_btn)
+        buttons.addWidget(self.generate_btn)
+        layout.addLayout(buttons)
+
+        self.desc_edit.installEventFilter(self)
+        self.desc_edit.setFocus()
+
+    def eventFilter(self, obj, event):
+        if obj is self.desc_edit and event.type() == QEvent.KeyPress:
+            if (event.key() in (Qt.Key_Return, Qt.Key_Enter)
+                    and (event.modifiers() & Qt.ControlModifier)):
+                self.accept()
+                return True
+        return super().eventFilter(obj, event)
+
+    def accept(self):
+        self._description = self.desc_edit.toPlainText().strip()
+        super().accept()
+
+    def description(self) -> str:
+        text = self._description or self.desc_edit.toPlainText().strip()
+        return text or self.skill_name
+
+
 class SkillDialog(KairosDialog):
     def __init__(self, engine, parent=None):
         super().__init__(parent)
@@ -726,10 +825,10 @@ class SkillDialog(KairosDialog):
         if not ok or not name.strip():
             return
         name = name.strip()
-        description, ok2 = self._input("New Skill", "Description:")
-        if not ok2:
+        description_dlg = SkillDescriptionDialog(self, name)
+        if not description_dlg.exec():
             return
-        description = description.strip() or name
+        description = description_dlg.description().strip() or name
         self.code_edit.setPlainText("Generating skill code via LLM\u2026")
         self._current_name = name
         self.current_file_label.setText(f"{name}.py  (generating\u2026)")

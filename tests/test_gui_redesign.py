@@ -11,7 +11,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QScrollArea  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog, QScrollArea  # noqa: E402
 
 from kairos.gui.common import (  # noqa: E402
     BG_DARK, BG_PANEL, BORDER, GREEN, TEXT, ChatComposer, app_stylesheet,
@@ -162,6 +162,87 @@ def test_main_window_composer_and_controls_present():
     assert gui.chat_mode_btn.isChecked()
     assert gui.mode_combo.isEnabled()
     gui.deleteLater()
+
+
+def test_skill_description_dialog_is_roomy_and_multiline():
+    _app()
+    from kairos.gui.dialogs import SkillDescriptionDialog
+
+    dlg = SkillDescriptionDialog(None, "my_skill")
+    assert dlg.minimumWidth() >= 560
+    assert dlg.minimumHeight() >= 400
+    assert dlg.desc_edit.minimumHeight() >= 170
+    assert not dlg.desc_edit.isReadOnly()
+    assert "Search the web" in dlg.desc_edit.placeholderText()
+    assert dlg.generate_btn.property("variant") == "primary"
+
+    # Secondary window controls + screen fitting.
+    flags = dlg.windowFlags()
+    assert flags & Qt.WindowMinMaxButtonsHint
+    assert flags & Qt.WindowCloseButtonHint
+    dlg.show()
+    _app().processEvents()
+    avail = _app().primaryScreen().availableGeometry()
+    assert dlg.width() <= avail.width()
+    assert dlg.height() <= avail.height()
+
+    dlg.desc_edit.setPlainText("Summarize a web page into bullet points")
+    assert dlg.description() == "Summarize a web page into bullet points"
+    QTest.keyClick(dlg.desc_edit, Qt.Key_Return, Qt.ControlModifier)
+    _app().processEvents()
+    assert dlg.result() == QDialog.Accepted
+    assert dlg.description() == "Summarize a web page into bullet points"
+    dlg.close()
+    dlg.deleteLater()
+    _app().processEvents()
+
+
+def test_new_skill_flow_uses_description_dialog(monkeypatch):
+    _app()
+    from kairos.gui import dialogs
+
+    class _Engine:
+        def list_skills(self):
+            return []
+
+    captured = {}
+
+    class _FakeDescriptionDialog:
+        def __init__(self, parent, skill_name):
+            captured["dialog_name"] = skill_name
+
+        def exec(self):
+            return QDialog.Accepted
+
+        def description(self):
+            return "Summarize a web page into bullet points"
+
+    class _FakeSignal:
+        def connect(self, slot):
+            pass
+
+    class _FakeWorker:
+        finished = _FakeSignal()
+
+        def __init__(self, engine, name, description):
+            captured["worker"] = (name, description)
+
+        def start(self):
+            captured["started"] = True
+
+    monkeypatch.setattr(dialogs, "SkillDescriptionDialog", _FakeDescriptionDialog)
+    monkeypatch.setattr(dialogs, "SkillGenWorker", _FakeWorker)
+
+    dlg = dialogs.SkillDialog(_Engine())
+    monkeypatch.setattr(dlg, "_input", lambda *a, **k: ("summarize_web", True))
+    dlg._new_skill()
+
+    assert captured["dialog_name"] == "summarize_web"
+    assert captured["worker"] == ("summarize_web",
+                                  "Summarize a web page into bullet points")
+    assert captured["started"] is True
+    dlg.deleteLater()
+    _app().processEvents()
 
 
 def test_agent_settings_uses_section_tabs():

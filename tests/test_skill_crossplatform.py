@@ -31,6 +31,7 @@ def test_child_env_has_usable_path_on_linux_and_windows(monkeypatch):
     monkeypatch.setenv("DISPLAY", ":0")
     linux_env = _child_env("linux")
     assert linux_env["PATH"]
+    assert str(Path(__import__("sys").executable).parent) in linux_env["PATH"]
     assert linux_env["DISPLAY"] == ":0"
     assert "SystemRoot" not in linux_env
     assert linux_env["HOME"]

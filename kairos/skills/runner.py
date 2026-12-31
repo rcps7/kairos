@@ -150,7 +150,10 @@ def _child_env(platform: str = None):
             parts.append(os.path.join(sysroot, "System32"))
         env["PATH"] = os.pathsep.join(parts)
     else:
-        env["PATH"] = os.environ.get("PATH") or "/usr/local/bin:/usr/bin:/bin"
+        base_path = os.environ.get("PATH") or "/usr/local/bin:/usr/bin:/bin"
+        exe_dir = os.path.dirname(sys.executable)
+        env["PATH"] = (os.pathsep.join([exe_dir, base_path])
+                       if exe_dir else base_path)
         for key in ("LANG", "LC_ALL", "LANGUAGE", "TZ",
                     "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
                     "DBUS_SESSION_BUS_ADDRESS", "QT_QPA_PLATFORM",
