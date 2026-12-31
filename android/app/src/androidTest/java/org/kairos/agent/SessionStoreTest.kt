@@ -80,14 +80,14 @@ class SessionStoreTest {
         val (store, name) = newStore("compact", settings)
         try {
             val id = store.bootstrap()
-            repeat(12) { i -> store.append(id, if (i % 2 == 0) "user" else "assistant", "message $i") }
+            repeat(26) { i -> store.append(id, if (i % 2 == 0) "user" else "assistant", "message $i") }
             assertTrue(store.needsCompaction(id))
             val source = store.compactionSource(id)!!
-            assertEquals(7, source.messages.size)
+            assertEquals(21, source.messages.size)
             store.setSummary(id, "summary", source.throughId)
             val context = store.contextMessages(id, 40)
             assertEquals(5, context.size)
-            assertEquals("message 7", context.first().content)
+            assertEquals("message 21", context.first().content)
         } finally {
             settings.contextMaxMessages = 80
             settings.contextMaxChars = 24_000

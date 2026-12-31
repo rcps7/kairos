@@ -761,8 +761,10 @@ fun ChatScreen(vm: MainViewModel) {
     }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(vm.messages.size) {
-        if (vm.messages.isNotEmpty()) list.animateScrollToItem(vm.messages.lastIndex)
+        // Jump (rather than animate) so a new turn is never left below the fold.
+        if (vm.messages.isNotEmpty()) list.scrollToItem(vm.messages.lastIndex)
     }
     // Offer a quick way back to the newest message after scrolling up through history.
     val showJump = remember {
@@ -842,7 +844,11 @@ fun ChatScreen(vm: MainViewModel) {
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                                 imeAction = androidx.compose.ui.text.input.ImeAction.Send),
                             keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                                onSend = { if (input.isNotBlank()) { vm.send(input); input = "" } }),
+                                onSend = {
+                                    if (input.isNotBlank()) {
+                                        vm.send(input); input = ""; focus.clearFocus()
+                                    }
+                                }),
                         )
                     }
                     FilledTonalIconButton(
@@ -860,7 +866,7 @@ fun ChatScreen(vm: MainViewModel) {
                             else MaterialTheme.colorScheme.onSecondaryContainer)
                     }
                     FilledIconButton(
-                        onClick = { vm.send(input); input = "" },
+                        onClick = { vm.send(input); input = ""; focus.clearFocus() },
                         enabled = input.isNotBlank() && vm.sessionReady,
                         modifier = Modifier.size(46.dp).testTag("send").semantics {
                             contentDescription = "Send message"
@@ -869,22 +875,21 @@ fun ChatScreen(vm: MainViewModel) {
                         Icon(painterResource(R.drawable.ic_send), contentDescription = null)
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ActionRow(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    spacing = 6.dp,
                 ) {
                     Text("Mode", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary)
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 12.dp))
                     listOf("chat" to "Chat", "plan" to "Plan", "execute" to "Execute")
                         .forEach { (id, label) ->
                             FilterChip(selected = vm.mode == id, onClick = { vm.mode = id },
                                 label = { Text(label) }, modifier = Modifier.testTag("mode_$id"))
                         }
-                    Spacer(Modifier.width(4.dp))
                     Text("Device", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary)
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 12.dp))
                     val pcPaired = app.remote() != null
                     FilterChip(selected = vm.target == "local", onClick = { vm.target = "local" },
                         label = { Text("This phone") }, modifier = Modifier.testTag("target_local"))
