@@ -11,10 +11,15 @@ Native Android (Kotlin + Jetpack Compose) port of [KAIROS](../README.md), the se
 
 ## Interface
 
-The app uses Material 3 with the desktop KAIROS green accent, layered surfaces and bordered
-cards. The five main tabs (Chat, LLM, Agents, Docs, Plans) use vector icons; everything else is
-under **More**. Chat keeps 320 dp phones in mind: bubbles are width-capped, the composer is a
-rounded field with dedicated dictation/send buttons, and citation chips scroll horizontally.
+The app uses the **KAIROS Cockpit** design: the desktop KAIROS dark palette (near-black panels,
+1 px borders, fluorescent-green monospace headers) with a matching light palette. Switch
+appearance under **More → Appearance** (System / Dark / Light); the choice is remembered.
+
+The five primary tabs are **Chat, Providers, Character, Library, Plans**. The **More** menu
+groups the remaining screens under Workspace, Connections, Agent and App, and secondary screens
+have a back arrow in the top bar. Bordered panels, vector icons and wrapping action rows keep
+every screen usable on 320 dp phones: chat message panels are width-capped, the composer has
+dedicated dictation/send buttons, and citation chips scroll horizontally.
 
 ## Distributions (product flavours)
 
@@ -30,7 +35,7 @@ media on a paired PC through the remote-control feature.
 
 ## In-app updates
 
-- **full:** open **More → App update** to check GitHub Releases. The app verifies both the
+- **full:** open **More → App Updates** to check GitHub Releases. The app verifies both the
   release `SHA256SUMS.txt` and the APK signing certificate before opening Android's installer.
   Updates install over the existing package with the same signing key, so chats, memories,
   plans, settings and Keystore-backed secrets are kept. Android replaces the previous APK;
@@ -133,8 +138,8 @@ Notes specific to this project:
 | Voice (system STT / offline Vosk, TTS) | ✅ |
 | Media download (MP3/MP4) | `full` flavour only |
 
-Downloads can be saved to a folder you choose in **Media & Voice -> Download
-location** (Android's folder picker; no broad storage permission is requested).
+Downloads can be saved to a folder you choose in **Media & Voice → Download
+Location** (Android's folder picker; no broad storage permission is requested).
 
 ## Desktop compatibility
 
@@ -148,7 +153,7 @@ property of the **remote protocol**, not of matching UI version numbers:
 - `RemoteTest` includes an optional real v2 interop test:
   `KAIROS_DESKTOP_V2_REPO=/path/to/desktop KAIROS_PYTHON=python gradle testFullDebugUnitTest --tests org.kairos.agent.RemoteTest`.
 - The Android `versionName` uses the desktop base it was branched from
-  (`0.23.0-android.5`), so the two version strings are expected to differ.
+  (`0.23.0-android.6`), so the two version strings are expected to differ.
 - The pairing link, HKDF key derivation, AES-256-GCM envelope and test vector are
   shared with the desktop tests. The desktop may be newer or older than the app as
   long as the protocol handshake remains compatible.
@@ -157,23 +162,23 @@ property of the **remote protocol**, not of matching UI version numbers:
   skills) remain reachable by running the task on the paired PC.
 - Opening a `kairos://pair?...` link on the phone pre-fills the PC screen but never
   saves or tests the pairing automatically; the user must confirm **Save pairing**.
-- In Chat, **Run on -> Paired PC** delegates the turn to the desktop. Chat returns the
+- In Chat, **Device -> Paired PC** delegates the turn to the desktop. Chat returns the
   final answer; Plan/Execute polls the desktop job and shows its progress.
-- PC remote lists durable PC plans, imports them locally, and local Plans can be run on the PC.
+- **Mobile & Remote** lists durable PC plans, imports them locally, and local Plans can be run on the PC.
 - Pair a PC by scanning its pairing QR with the in-app camera scanner (CameraX + ZXing, no
   Play Services, no external app) or by pasting the `kairos://pair` link. Scanning saves the
   pairing and tests it immediately. `CAMERA` is requested only when the scanner opens.
 - The scanner needs a camera; devices without one can still paste the link.
 - **Forget** removes the pairing from this phone; to invalidate the secret everywhere, run
   `python -m kairos.remote_api pair` again on the PC (it issues a new secret).
-- **If the PC cannot be reached:** open **PC remote → Address** and use the PC's LAN IPv4 from
+- **If the PC cannot be reached:** open **Mobile & Remote → Address** and use the PC's LAN IPv4 from
   `ipconfig` (`localhost`/`127.0.0.1` is the phone itself). Keep both devices on the same Wi-Fi
   (turn off VPN/mobile data), start KAIROS with `remote.enabled` true, and allow TCP 8766 in the
-  PC firewall. **Test** reports reachable/authenticated, latency and a hint for the failure;
-  clock differences over two minutes are rejected, so keep automatic date & time on.
-- The Media screen can download on the paired PC and copy the verified file to the phone, with
+  PC firewall. **Test connection** reports reachable/authenticated, latency and a hint for the
+  failure; clock differences over two minutes are rejected, so keep automatic date & time on.
+- **Media & Voice** can download on the paired PC and copy the verified file to the phone, with
   the optional SAF folder export. This is the media path for the fdroid build.
-- The PC remote screen shows job progress and offers best-effort **Cancel job** when the
+- **Mobile & Remote** shows job progress and offers best-effort **Cancel job** when the
   desktop advertises cancellation.
 
 ## Conversation sessions
@@ -281,8 +286,8 @@ property of the **remote protocol**, not of matching UI version numbers:
   `files/logs/crash.log`. No API keys, pairing links or bearer tokens are written.
 - A native or Compose rendering crash cannot be safely caught and kept alive on Android; the
   process restarts cleanly and the Operations screen contains the local recovery report.
-- **Stop all local work** stops Telegram, the job service and the process without deleting data.
-  Reopen the app to recover.
+- **Emergency stop (Kill Switch)** in Mission Control stops Telegram, the job service and the
+  process without deleting data. Reopen the app to recover.
 
 ## Security notes
 
@@ -290,7 +295,7 @@ property of the **remote protocol**, not of matching UI version numbers:
   written in plain text to app storage.
 - The PC remote protocol rejects tampered, replayed and stale requests, and only answers
   devices on the local network.
-- Agent serial transmits are **off by default**; enable *Allow agent serial writes* in the
-  Serial screen to let the agent send data to a connected board.
+- Agent serial transmits are **off by default**; enable *Allow agent serial writes* in
+  **USB Peripherals** to let the agent send data to a connected board.
 - The in-app WebView allows cleartext HTTP because users configure their own LAN endpoints
   (local LLM servers, the paired PC). Public providers use HTTPS.

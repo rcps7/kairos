@@ -3,10 +3,10 @@
 package org.kairos.agent.ui
 
 import android.view.ViewGroup
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,7 +16,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
@@ -37,51 +36,61 @@ fun BrowserScreen(app: KairosApp) {
     var note by remember { mutableStateOf("") }
     val canUseAgent = app.characters.can("browser_control")
     Column(Modifier.fillMaxSize().testTag("browser")) {
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp)) {
+            ScreenHeader("Browser Agent",
+                "Browser automation uses this shared view. Watch every step; solve CAPTCHAs yourself.")
+        }
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         address, { address = it },
                         Modifier.weight(1f).testTag("browser_url"),
                         singleLine = true,
                         placeholder = { Text("https://…") },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.small,
                         textStyle = MaterialTheme.typography.bodyMedium,
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(8.dp))
                     Button(onClick = {
-                        scope.launch { note = runCatching { app.browserAgent.goto(address); "" }
-                            .getOrElse { "Error: ${it.message}" } }
+                        scope.launch {
+                            note = runCatching { app.browserAgent.goto(address); "" }
+                                .getOrElse { "Error: ${it.message}" }
+                        }
                     }, modifier = Modifier.testTag("browser_go")) { Text("Go") }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TextButton(onClick = { scope.launch { app.browserPage.back() } },
-                        modifier = Modifier.semantics { contentDescription = "Back" }) { Text("\u25C0") }
-                    TextButton(onClick = { scope.launch { app.browserPage.forward() } },
-                        modifier = Modifier.semantics { contentDescription = "Forward" }) { Text("\u25B6") }
-                    TextButton(onClick = { scope.launch { app.browserPage.reload() } }) { Text("Reload") }
-                    TextButton(onClick = { scope.launch { note = app.browserAgent.captcha() } }) { Text("CAPTCHA?") }
+                ActionRow(spacing = 6.dp) {
+                    OutlinedButton(
+                        onClick = { scope.launch { app.browserPage.back() } },
+                        modifier = Modifier.semantics { contentDescription = "Back" },
+                    ) { Text("Back") }
+                    OutlinedButton(
+                        onClick = { scope.launch { app.browserPage.forward() } },
+                        modifier = Modifier.semantics { contentDescription = "Forward" },
+                    ) { Text("Forward") }
+                    OutlinedButton(onClick = { scope.launch { app.browserPage.reload() } }) {
+                        Text("Reload")
+                    }
+                    OutlinedButton(onClick = { scope.launch { note = app.browserAgent.captcha() } }) {
+                        Text("Check CAPTCHA")
+                    }
                 }
                 if (!canUseAgent) {
-                    Text("The active character can't use browser automation; you can still browse here.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    InfoNote("The active character cannot use browser automation; you can still browse here.")
                 }
                 if (note.isNotEmpty()) {
-                    Text(note, Modifier.testTag("browser_note"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    StatusLine(note, Modifier.testTag("browser_note"),
+                        isError = note.startsWith("Error"))
                 }
             }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         AndroidView(factory = { _ ->
-            app.browserPage.view().also { v -> (v.parent as? ViewGroup)?.removeView(v)
-                v.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT) }
+            app.browserPage.view().also { v ->
+                (v.parent as? ViewGroup)?.removeView(v)
+                v.layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            }
         }, modifier = Modifier.weight(1f).fillMaxWidth().testTag("browser_view"),
             onRelease = { v -> (v.parent as? ViewGroup)?.removeView(v) })
     }
@@ -114,7 +123,9 @@ fun SerialScreen(app: KairosApp) {
         val id = connectedId ?: return@LaunchedEffect
         while (isActive) {
             if (app.jobs.isBusy()) { delay(120); continue }
-            val b = withContext(Dispatchers.IO) { runCatching { app.serialPorts.read(id, 250) }.getOrDefault(ByteArray(0)) }
+            val b = withContext(Dispatchers.IO) {
+                runCatching { app.serialPorts.read(id, 250) }.getOrDefault(ByteArray(0))
+            }
             if (b.isNotEmpty()) log = (log + SerialText.show(b)).takeLast(20_000)
             delay(60)
         }
@@ -125,34 +136,29 @@ fun SerialScreen(app: KairosApp) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
-            Text("Plug an ESP32, Arduino or Pico in with a USB OTG adapter. Supported chips: CDC-ACM, CP210x, CH34x, FTDI.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ScreenHeader("USB Peripherals",
+                "Plug an ESP32, Arduino or Pico in with a USB OTG adapter. Supported chips: CDC-ACM, CP210x, CH34x, FTDI.")
         }
         if (!allowed) {
             item {
-                Text("The active character is not permitted to use serial peripherals.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error)
+                StatusLine("The active character is not permitted to use serial peripherals.",
+                    isError = true)
             }
         }
         item {
-            SectionCard(title = "Agent write access") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Switch(checked = allowWrite, onCheckedChange = {
-                        allowWrite = it; app.settings.serialWriteAllowed = it
-                    }, modifier = Modifier.testTag("serial_allow_write"))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Allow agent serial writes", style = MaterialTheme.typography.bodyMedium)
-                }
-                Text("Off by default: an agent (or a web page) must not silently drive a connected board.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SectionCard(title = "Agent Write Access") {
+                SettingRow(
+                    title = "Allow agent serial writes",
+                    checked = allowWrite,
+                    onCheckedChange = { allowWrite = it; app.settings.serialWriteAllowed = it },
+                    modifier = Modifier.testTag("serial_allow_write"),
+                    description = "Off by default: an agent must not silently drive a connected board.",
+                )
             }
         }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SectionLabel("Devices")
+                SectionLabel("Devices (${ports.size})")
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { refresh() }, modifier = Modifier.testTag("serial_refresh")) {
                     Text("Refresh")
@@ -161,8 +167,8 @@ fun SerialScreen(app: KairosApp) {
         }
         if (ports.isEmpty()) {
             item {
-                EmptyState("\uD83D\uDD0C", "No USB serial devices",
-                    "Connect a board and tap Refresh.",
+                EmptyState("U", "No USB serial devices",
+                    "Connect a board with a USB OTG adapter and tap Refresh.",
                     modifier = Modifier.testTag("serial_none"))
             }
         }
@@ -171,17 +177,24 @@ fun SerialScreen(app: KairosApp) {
             Card(
                 onClick = { selected = p.id },
                 modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(
-                    containerColor = if (picked) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                    containerColor = if (picked) MaterialTheme.colorScheme.surfaceContainerHigh
+                    else MaterialTheme.colorScheme.surfaceContainerLow),
+                border = BorderStroke(
+                    1.dp, if (picked) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outlineVariant),
             ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     RadioButton(selected = picked, onClick = { selected = p.id })
                     Column(Modifier.weight(1f)) {
                         Text(p.description, style = MaterialTheme.typography.titleSmall)
                         Text(
-                            (p.chip?.label ?: "unknown chip") + if (p.permitted) "" else " \u00B7 needs permission",
+                            (p.chip?.label ?: "unknown chip") +
+                                if (p.permitted) "" else " · needs permission",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -208,7 +221,9 @@ fun SerialScreen(app: KairosApp) {
                             val id = selected ?: return@click
                             if (connected) {
                                 scope.launch {
-                                    withContext(Dispatchers.IO) { runCatching { app.serialPorts.close(id) } }
+                                    withContext(Dispatchers.IO) {
+                                        runCatching { app.serialPorts.close(id) }
+                                    }
                                     connectedId = null; status = "Disconnected."
                                 }
                                 return@click
@@ -226,8 +241,11 @@ fun SerialScreen(app: KairosApp) {
                         modifier = Modifier.testTag("serial_connect"),
                     ) { Text(if (connected) "Disconnect" else "Connect") }
                 }
-                if (status.isNotEmpty()) StatusLine(status, Modifier.testTag("serial_status"),
-                    isError = status.startsWith("Error"))
+                if (status.isNotEmpty()) {
+                    StatusLine(status, Modifier.testTag("serial_status"),
+                        isError = status.startsWith("Error"))
+                }
+                Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         line, { line = it }, Modifier.weight(1f),
@@ -241,7 +259,9 @@ fun SerialScreen(app: KairosApp) {
                     Button(enabled = connected, onClick = click@{
                         val id = selected ?: return@click
                         val data = SerialText.unescape(if (newline) line + "\\n" else line); line = ""
-                        scope.launch { withContext(Dispatchers.IO) { runCatching { app.serialPorts.write(id, data) } } }
+                        scope.launch {
+                            withContext(Dispatchers.IO) { runCatching { app.serialPorts.write(id, data) } }
+                        }
                     }) { Text("Send") }
                 }
             }
@@ -253,8 +273,9 @@ fun SerialScreen(app: KairosApp) {
                 TextButton(onClick = { log = "" }) { Text("Clear") }
             }
             Surface(
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
             ) {
                 SelectionContainer {

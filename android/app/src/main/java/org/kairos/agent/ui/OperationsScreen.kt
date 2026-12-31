@@ -2,6 +2,7 @@
 // KAIROS for Android — Developed by RC. Mission Control: queue, jobs, errors and local health.
 package org.kairos.agent.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,7 +17,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -31,6 +34,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -101,19 +106,14 @@ fun OperationsScreen(app: KairosApp) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Operations", style = MaterialTheme.typography.headlineSmall)
-                    Text("Local health, queue, plans and errors",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                TextButton(enabled = !refreshing, onClick = { refresh() },
-                    modifier = Modifier.testTag("ops_refresh")) { Text("Refresh") }
-            }
-            Text("Local queue, durable jobs, errors and health. Nothing here is sent to a server.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ScreenHeader(
+                "Mission Control",
+                "Local queue, durable jobs, plans, usage and errors. Nothing here is sent to a server.",
+                trailing = {
+                    TextButton(enabled = !refreshing, onClick = { refresh() },
+                        modifier = Modifier.testTag("ops_refresh")) { Text("Refresh") }
+                },
+            )
         }
         item {
             SectionCard(title = "Health", subtitle = if (refreshing) "Refreshing…" else "Local device state") {
@@ -161,7 +161,7 @@ fun OperationsScreen(app: KairosApp) {
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (r.ok) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.error)
-                            Text(r.name, Modifier.weight(1f),
+                            Text(goldenLabel(r.name), Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodySmall)
                         }
                         if (!r.ok) {
@@ -191,8 +191,8 @@ fun OperationsScreen(app: KairosApp) {
         }
         item {
             SectionCard(
-                title = "Usage today",
-                subtitle = "$usageTotal tokens · ${usageBuckets.size} provider/model bucket(s)",
+                title = "Usage Today",
+                subtitle = "$usageTotal tokens · ${usageBuckets.size} model(s)",
             ) {
                 if (usageBuckets.isEmpty()) {
                     Text("No completions recorded today.",
@@ -247,7 +247,13 @@ fun OperationsScreen(app: KairosApp) {
             }
         }
         items(plans, key = { it.id }) { plan ->
-            Card(Modifier.fillMaxWidth()) {
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
                 Column(Modifier.padding(12.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text(plan.goal, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
@@ -278,7 +284,13 @@ fun OperationsScreen(app: KairosApp) {
             }
         }
         items(jobs, key = { it.id }) { job ->
-            Card(Modifier.fillMaxWidth()) {
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
                 Column(Modifier.padding(12.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -316,7 +328,13 @@ fun OperationsScreen(app: KairosApp) {
             }
         }
         items(errors, key = { it.fingerprint }) { error ->
-            Card(Modifier.fillMaxWidth()) {
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
                 Column(Modifier.padding(12.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text(error.category, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -330,8 +348,12 @@ fun OperationsScreen(app: KairosApp) {
             }
         }
         item {
-            OutlinedButton(onClick = { confirmKill = true }, modifier = Modifier.testTag("ops_kill")) {
-                Text("Stop all local work…")
+            OutlinedButton(
+                onClick = { confirmKill = true },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.testTag("ops_kill"),
+            ) {
+                Text("Emergency stop (Kill Switch)…")
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -340,7 +362,7 @@ fun OperationsScreen(app: KairosApp) {
     if (confirmKill) {
         AlertDialog(
             onDismissRequest = { confirmKill = false },
-            title = { Text("Stop all local work?") },
+            title = { Text("Emergency stop?") },
             text = { Text("This stops Telegram, the job service and the KAIROS process. It does not delete conversations, memory or secrets; reopen the app to recover.") },
             confirmButton = {
                 TextButton(onClick = { confirmKill = false; app.emergencyKill() }) { Text("Stop") }
@@ -350,11 +372,31 @@ fun OperationsScreen(app: KairosApp) {
     }
 }
 
+private fun goldenLabel(name: String): String = when (name) {
+    "tool_parse" -> "Tool parsing"
+    "plan_json" -> "Plan JSON"
+    "planner_prompt" -> "Planner prompt"
+    "protocol_gating" -> "Capability gating"
+    "citation_markers" -> "RAG citations"
+    "budget_guard" -> "Budget hard stop"
+    "transfer_guard" -> "PC transfer guard"
+    "routing_privacy" -> "Privacy routing"
+    "skill_manifest" -> "Skill signatures"
+    "plan_store" -> "Plan store"
+    else -> name.replace('_', ' ')
+}
+
 @Composable
 private fun HealthRow(label: String, value: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+        Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
     }
 }
 

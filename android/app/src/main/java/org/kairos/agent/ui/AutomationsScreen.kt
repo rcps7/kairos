@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -145,9 +147,9 @@ fun AutomationsScreen(app: KairosApp) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            ScreenHeader("Automations",
-                "Briefings and workflows run on this phone. Android schedules the 15-minute " +
-                    "check inexactly, so times can drift by a few minutes.")
+            ScreenHeader("Workflows & Proactivity",
+                "Briefings and scheduled workflows run on this phone. Android checks every 15 minutes " +
+                    "and may drift by a few minutes.")
             if (status.isNotEmpty()) {
                 StatusLine(status, Modifier.testTag("automation_status"),
                     isError = status.contains("failed", true) || status.contains("denied", true))
@@ -187,7 +189,7 @@ fun AutomationsScreen(app: KairosApp) {
                         ) { Text("Save") }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionRow {
                     Button(
                         enabled = !briefingBusy,
                         onClick = {
@@ -237,7 +239,13 @@ fun AutomationsScreen(app: KairosApp) {
         if (pending.isNotEmpty()) {
             item { SectionLabel("Waiting for approval (${pending.size})") }
             items(pending, key = { "ap-${it.id}" }) { run ->
-                Card(Modifier.fillMaxWidth().testTag("approval_${run.id}")) {
+                Card(
+                    Modifier.fillMaxWidth().testTag("approval_${run.id}"),
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
                     Column(Modifier.padding(12.dp)) {
                         Text(run.name, style = MaterialTheme.typography.titleSmall)
                         Text("Trigger: ${run.trigger} · ${formatStamp(run.started)}",
@@ -290,7 +298,13 @@ fun AutomationsScreen(app: KairosApp) {
             }
         }
         items(workflows, key = { "wf-${it.id}" }) { w ->
-            Card(Modifier.fillMaxWidth().testTag("workflow_${w.id}")) {
+            Card(
+                Modifier.fillMaxWidth().testTag("workflow_${w.id}"),
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
                 Column(Modifier.padding(12.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text(w.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
@@ -340,7 +354,13 @@ fun AutomationsScreen(app: KairosApp) {
             }
         }
         items(runs, key = { "run-${it.id}" }) { run ->
-            Card(Modifier.fillMaxWidth()) {
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
                 Column(Modifier.padding(12.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text(run.name, Modifier.weight(1f),
@@ -385,7 +405,7 @@ fun AutomationsScreen(app: KairosApp) {
                         label = { Text("Steps (one per line)") },
                         minLines = 3, maxLines = 6,
                         modifier = Modifier.testTag("workflow_steps"))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ActionRow(spacing = 6.dp) {
                         listOf("manual" to "Manual", "daily" to "Daily", "interval" to "Interval")
                             .forEach { (id, label) ->
                                 FilterChip(selected = newTrigger == id,

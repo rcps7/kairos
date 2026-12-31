@@ -1,5 +1,29 @@
 # KAIROS for Android — Changelog
 
+## 0.23.0-android.6 (versionCode 11)
+
+- Full **KAIROS Cockpit** mobile redesign aligned with the desktop app: desktop dark palette
+  (#0D1117 background, #161B22 panels, 1 px borders, fluorescent-green accents) plus a matching
+  light palette, tighter corners, bordered panels with green uppercase monospace headers, vector
+  icons and wrapping action rows that stay usable on 320 dp phones.
+- Shell: top bar with the KAIROS wordmark, active character and provider, plus a back arrow on
+  secondary screens; grouped **More** menu (Workspace, Connections, Agent, App); bottom tabs
+  **Chat, Providers, Character, Library, Plans**.
+- New **Appearance** setting (More → Appearance): System / Dark / Light, remembered on the device.
+- Screen names and captions now match the desktop: LLM Providers, Agent Character, Memory &
+  Retention, Knowledge Library, Plans & Tasks, Email & Telegram (the single emergency stop now
+  lives in Mission Control), Skills, Git & Version Control, Media & Voice, Mobile & Remote,
+  Browser Agent, USB Peripherals, Mission Control, Workflows & Proactivity, Model Routing and
+  App Updates.
+- Chat: bordered sender panels, a labelled SESSION picker with New / Forget, a rounded composer
+  with dedicated dictation and send buttons, and Mode / Device chips above it.
+- Safer destructive actions: playbooks, plans and skills ask for confirmation before deletion.
+  The clear dialog now says **Clear conversation?**; plan actions say **Save as Playbook** and
+  **Execution settings**.
+- Caption fixes: consistent KAIROS naming and US spelling, no markdown backticks in subtitles,
+  friendly golden-check labels, emergency-kill wording for the PC, and clear Download MP3/MP4
+  labels. No core functionality or stored data changes.
+
 ## 0.23.0-android.5 (versionCode 10)
 
 - Pair with the PC by scanning its pairing QR **inside the app** (CameraX + ZXing, Apache-2.0,

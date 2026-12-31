@@ -106,10 +106,7 @@ fun UpdateScreen() {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Text("App update", style = MaterialTheme.typography.titleMedium)
-            Text("Current version: $installedVersion",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ScreenHeader("App Updates", "Current version: $installedVersion")
         }
         item {
             SectionCard(title = "Install in place") {

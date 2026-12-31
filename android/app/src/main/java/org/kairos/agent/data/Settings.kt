@@ -35,6 +35,12 @@ class Settings(context: Context) {
         get() = p.getString("active_session_id", "")!!
         set(v) = p.edit().putString("active_session_id", v.trim()).apply()
 
+    /** Appearance: "system" follows the OS, "dark" matches the desktop, "light" is daytime. */
+    var themeMode: String
+        get() = p.getString("theme_mode", "system")!!
+        set(v) = p.edit().putString("theme_mode",
+            v.lowercase().takeIf { it in setOf("system", "dark", "light") } ?: "system").apply()
+
     /** Local health check bookkeeping (no network). */
     var lastHealthCheck: Long
         get() = p.getLong("last_health_check", 0L)

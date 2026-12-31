@@ -6,17 +6,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -89,8 +92,8 @@ fun RoutingScreen(app: KairosApp) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            ScreenHeader("Routing",
-                "Choose where prompts go. Privacy and offline mode only allow local/LAN model servers.")
+            ScreenHeader("Model Routing",
+                "Choose where prompts go. Privacy and offline modes allow only local or LAN servers.")
             if (status.isNotEmpty()) {
                 StatusLine(status, Modifier.testTag("routing_status"),
                     isError = status.contains("unreachable", true) || status.contains("failed", true))
@@ -143,8 +146,9 @@ fun RoutingScreen(app: KairosApp) {
                         status = if (it) "Privacy mode on." else "Privacy mode off."
                     }, modifier = Modifier.testTag("privacy_mode"))
                 }
-                Text("Ordering", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(Modifier.height(4.dp))
+                SectionLabel("Ordering")
+                ActionRow(spacing = 6.dp) {
                     listOf(
                         Routing.MODE_MANUAL to "As configured",
                         Routing.MODE_LOCAL_FIRST to "Local first",
@@ -165,34 +169,37 @@ fun RoutingScreen(app: KairosApp) {
                 Providers.PRESETS.filter { it.local }.forEach { p ->
                     val url = s.apiUrl(p.id)
                     val ms = latency[p.id] ?: 0L
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(p.name + if (p.id == active) " · active" else "",
-                                style = MaterialTheme.typography.bodyMedium)
-                            Text(url.ifBlank { "no URL" },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            Text("model ${s.model(p.id)}" +
-                                if (ms > 0) " · ${ms} ms" else " · not probed",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        TextButton(
+                    Spacer(Modifier.height(4.dp))
+                    Text(p.name + if (p.id == active) " · active" else "",
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text(url.ifBlank { "no URL" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text("model ${s.model(p.id)}" +
+                        if (ms > 0) " · ${ms} ms" else " · not probed",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ActionRow(spacing = 6.dp) {
+                        OutlinedButton(
                             enabled = probing == null,
                             onClick = { probe(p.id) },
-                            contentPadding = PaddingValues(horizontal = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             modifier = Modifier.testTag("probe_${p.id}"),
                         ) { Text(if (probing == p.id) "…" else "Test") }
-                        TextButton(onClick = { edit = p },
-                            contentPadding = PaddingValues(horizontal = 6.dp),
+                        OutlinedButton(onClick = { edit = p },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             modifier = Modifier.testTag("edit_${p.id}")) { Text("Edit") }
-                        TextButton(onClick = {
+                        OutlinedButton(onClick = {
                             s.activeProvider = p.id
                             status = "Active provider: ${p.name}."
-                        }, contentPadding = PaddingValues(horizontal = 6.dp),
+                        }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             modifier = Modifier.testTag("use_${p.id}")) { Text("Use") }
+                    }
+                    if (p.id != Providers.PRESETS.lastOrNull { it.local }?.id) {
+                        Spacer(Modifier.height(4.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
             }
@@ -230,19 +237,16 @@ fun RoutingScreen(app: KairosApp) {
                             modifier = Modifier.testTag("chain_remove_$pid")) { Text("Remove") }
                     }
                 }
-                Text("Add", style = MaterialTheme.typography.labelMedium)
-                Column {
-                    Providers.PRESETS.filter { it.id != "custom" && it.id !in chain }.chunked(2).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            row.forEach { p ->
-                                TextButton(onClick = {
-                                    chain = chain + p.id
-                                    s.fallbackChain = chain
-                                }, contentPadding = PaddingValues(horizontal = 6.dp),
-                                    modifier = Modifier.testTag("chain_add_${p.id}")) {
-                                    Text("+ ${p.name.take(18)}", style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
+                Spacer(Modifier.height(4.dp))
+                SectionLabel("Add")
+                ActionRow(spacing = 4.dp) {
+                    Providers.PRESETS.filter { it.id != "custom" && it.id !in chain }.forEach { p ->
+                        TextButton(onClick = {
+                            chain = chain + p.id
+                            s.fallbackChain = chain
+                        }, contentPadding = PaddingValues(horizontal = 6.dp),
+                            modifier = Modifier.testTag("chain_add_${p.id}")) {
+                            Text("+ ${p.name.take(18)}", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }

@@ -14,8 +14,8 @@ android {
         applicationId = "org.kairos.agent"
         minSdk = 29
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.23.0-android.5"
+        versionCode = 11
+        versionName = "0.23.0-android.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
