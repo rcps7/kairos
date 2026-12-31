@@ -1,5 +1,18 @@
 # KAIROS for Android — Changelog
 
+## 0.23.0-android.7 (versionCode 12)
+
+- Chat always jumps to the newest turn, including the assistant reply, and closes the keyboard
+  after sending. Mode / Device / Speak chips now wrap instead of scrolling off-screen, so every
+  control stays reachable on narrow phones.
+- Setting rows (Git switches, agent serial writes) are tappable across the whole row and expose
+  proper switch semantics.
+- Stabilized instrumented tests: the compaction fixture now matches the 20-message minimum
+  threshold, and the email-save check invokes the button semantics directly. The Android 10
+  emulator suite (smoke, 320 dp, device and screenshot tests) passes.
+- README and screenshot instructions updated for the Cockpit UI. No data or core behavior
+  changes since 0.23.0-android.6.
+
 ## 0.23.0-android.6 (versionCode 11)
 
 - Full **KAIROS Cockpit** mobile redesign aligned with the desktop app: desktop dark palette
