@@ -93,7 +93,17 @@ Licensed under the **GNU General Public License v3.0 (GPLv3)**. **Developed by R
    ```
 
    This creates a virtual environment (`venv`) and installs all dependencies from
-   `requirements.txt`. It may take a few minutes.
+   `requirements.txt` (Windows uses `requirements.lock`). It may take a few minutes.
+
+   **Linux / macOS:**
+
+   ```bash
+   python3 install.py
+   ./run.sh          # or: venv/bin/python -m kairos.main
+   ```
+
+   On Debian/Ubuntu/Mint, install `python3-venv` first if `python3 -m venv` fails:
+   `sudo apt install python3-venv python3-pip`.
 
 ---
 
@@ -356,17 +366,25 @@ class Greet(Skill):
 - Subclass `Skill` from `kairos.skills.base`.
 - Set `name` (invocation id) and `description`.
 - Implement `run(self, engine, **kwargs)` returning a string.
+- Skills run with Kairos's own Python interpreter on Windows, Linux and macOS.
+  Use only the standard library, PySide6, or packages already installed in the
+  Kairos environment. **Do not create a per-skill virtual environment or run
+  pip/ensurepip**, and do not hardcode OS-specific paths (`venv/Scripts/python.exe`
+  or `venv/bin/python`).
+- If a skill opens PySide6 widgets/windows, set `uses_ui = True` on the class so
+  Kairos runs it on the GUI thread.
 
 ### The `engine` object
 
 Inside `run()`, the `engine` object exposes:
 
-- `ask_llm(prompt)`, `search_web(query)`, `scrape_page(url)`, `learn_from_page(url)`
-- `download_media(url, fmt)`
-- `read_email(limit)`, `send_email(to, subject, body)`
-- `list_ports()`, `open_port(device, baud)`, `write_port(device, text)`,
-  `read_port(device)`
-- `knowledge` (knowledge store), `media` (media store)
+- `ask_llm(prompt)`, `search_web(query, max_results=10)`, `scrape_page(url)`,
+  `learn_from_page(url)`
+- `add_memory(content)`, `recall(query, limit=8)`
+- `download_media(url, fmt="mp4")`
+- `read_email(limit=10)`, `send_email(to, subject, body)`
+- `list_ports()`, `open_port(device, baudrate=None)`, `close_port(device)`,
+  `write_port(device, text)`, `read_port(device, size=1024)`
 
 ### Description guidelines
 

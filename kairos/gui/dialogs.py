@@ -1370,6 +1370,13 @@ class PendingDialog(KairosDialog):
         self.engine.update_pending_graph(pid, data)
         return True
 
+    def _graph_error(self):
+        try:
+            stats = self.engine.graph_stats()
+        except Exception:
+            stats = {}
+        return (stats or {}).get("error") or "Knowledge graph is unavailable."
+
     def _approve(self):
         pid = self._current_id()
         if not pid:
@@ -1378,6 +1385,11 @@ class PendingDialog(KairosDialog):
             return
         if self.engine.approve_pending_graph(pid):
             self.refresh()
+        else:
+            QMessageBox.warning(
+                self, "Pending Knowledge",
+                "Could not save this item to the knowledge graph.\n\n"
+                + self._graph_error())
 
     def _reject(self):
         pid = self._current_id()
@@ -1389,8 +1401,14 @@ class PendingDialog(KairosDialog):
     def _approve_all(self):
         if not self._save_edits():
             return
-        self.engine.approve_all_pending_graph()
+        before = self.list.count()
+        approved = int(self.engine.approve_all_pending_graph() or 0)
         self.refresh()
+        if before and approved < before:
+            QMessageBox.warning(
+                self, "Pending Knowledge",
+                f"Saved {approved} of {before} item(s) to the knowledge graph.\n\n"
+                + self._graph_error())
 
     def _reject_all(self):
         self.engine.reject_all_pending_graph()
@@ -1541,11 +1559,21 @@ class GraphDialog(KairosDialog):
     def _update_stats(self):
         try:
             s = self.engine.graph_stats()
+            if not s.get("available", True):
+                self.stats_label.setStyleSheet(f"color: {RED};")
+                self.stats_label.setText(
+                    "Graph memory unavailable: "
+                    + str(s.get("error") or "unknown error")
+                    + (f"  |  DB: {s.get('db_path')}" if s.get("db_path") else "")
+                )
+                return
+            self.stats_label.setStyleSheet(f"color: {TEXT_GREY};")
             self.stats_label.setText(
                 f"Entities: {s.get('entities', 0)}  |  Relations: {s.get('relations', 0)}  |  "
                 f"Memories: {s.get('memories', 0)}  |  Vector: {s.get('vector')}  |  {s.get('db_path','')}"
             )
         except Exception:
+            self.stats_label.setStyleSheet(f"color: {RED};")
             self.stats_label.setText("Graph memory unavailable.")
 
     def refresh(self):

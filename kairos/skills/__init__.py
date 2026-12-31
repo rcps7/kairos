@@ -11,21 +11,21 @@ from kairos import safety
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_SKILL_TEMPLATE = '''"""Generated skill: {name}
+DEFAULT_SKILL_TEMPLATE = '''"""Generated skill: {doc_name}
 
-Description: {description}
+Description: {doc_description}
 """
 
 from kairos.skills.base import Skill
 
 
 class {class_name}(Skill):
-    name = "{name}"
-    description = "{description}"
+    name = {name_repr}
+    description = {description_repr}
 
     def run(self, engine, **kwargs):
         # TODO: implement skill logic here
-        return "Skill {name} executed."
+        return {result_repr}
 '''
 
 
@@ -52,6 +52,7 @@ class SkillManager:
 
     def load_file(self, py_file: Path, manifest=None, bundle=None):
         module_name = f"kairos_skill_{py_file.stem}"
+        loaded = False
         try:
             spec = importlib.util.spec_from_file_location(module_name, py_file)
             module = importlib.util.module_from_spec(spec)
@@ -76,6 +77,7 @@ class SkillManager:
                         instance.__permissions__ = None
                         instance.__packaged__ = False
                     self.skills[instance.name] = instance
+                    loaded = True
                     logger.info("Loaded skill: %s", instance.name)
         except Exception as exc:
             logger.error("Failed to load skill %s:\n%s", py_file, traceback.format_exc())
@@ -84,6 +86,7 @@ class SkillManager:
                     self.error_sink(f"skill.load:{py_file.stem}", exc)
                 except Exception:
                     logger.exception("Skill error sink failed.")
+        return loaded
 
     def list_skills(self) -> list:
         out = []
@@ -148,8 +151,25 @@ class SkillManager:
             raise PermissionError(
                 "Packaged skills are read-only. Duplicate the skill to edit a local copy.")
         py_file = safety.confine_path(self.skills_dir, name)
+        code = str(code or "")
+        compile(code, str(py_file), "exec")  # surface syntax errors before saving
+        old = py_file.read_text(encoding="utf-8") if py_file.exists() else None
         py_file.write_text(code, encoding="utf-8")
-        self.load_file(py_file)
+        self.skills.pop(name, None)
+        ok = self.load_file(py_file)
+        if not ok:
+            # Do not leave a broken skill behind; restore the previous version.
+            if old is not None:
+                py_file.write_text(old, encoding="utf-8")
+                self.skills.pop(name, None)
+                self.load_file(py_file)
+            else:
+                try:
+                    py_file.unlink()
+                except OSError:
+                    pass
+            raise RuntimeError(
+                "Skill failed to load. Check the imports and class definition above.")
         return py_file
 
     def delete_skill(self, name: str) -> str:
@@ -221,14 +241,28 @@ class SkillManager:
 
     def create_skill(self, name: str, description: str, code: str) -> Path:
         py_file = safety.confine_path(self.skills_dir, name)
+        code = str(code or "")
+        compile(code, str(py_file), "exec")
         py_file.write_text(code, encoding="utf-8")
-        self.load_file(py_file)
+        self.skills.pop(name, None)
+        if not self.load_file(py_file):
+            try:
+                py_file.unlink()
+            except OSError:
+                pass
+            raise RuntimeError(
+                "Skill failed to load. Check the imports and class definition above.")
         return py_file
 
     def generate_skill_code(self, name: str, description: str) -> str:
         class_name = "".join(part.capitalize() for part in name.split("_") if part)
         if not class_name:
             class_name = "GeneratedSkill"
+        doc_name = " ".join(str(name or "").split()).replace('"""', "'''")
+        doc_description = " ".join(str(description or "").split()).replace('"""', "'''")
         return DEFAULT_SKILL_TEMPLATE.format(
-            name=name, description=description, class_name=class_name
+            doc_name=doc_name, doc_description=doc_description,
+            class_name=class_name, name_repr=repr(str(name or "")),
+            description_repr=repr(str(description or "")),
+            result_repr=repr(f"Skill {name} executed."),
         )

@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -925,6 +926,28 @@ class KairosEngine:
             logger.exception("Failed to initialise graph memory.")
             self.graph = None
 
+    def _ensure_graph_ready(self) -> bool:
+        """Return True when the graph is usable, retrying lazy init once.
+
+        This lets a transient runtime download/extraction failure (or an
+        explicit repair) recover without restarting the whole application.
+        """
+        cfg = self._graph_cfg()
+        if not cfg.get("enabled", True):
+            return False
+        if self.graph is not None and getattr(self.graph, "available", False):
+            return True
+        try:
+            if self.graph is not None:
+                try:
+                    self.graph.close()
+                except Exception:
+                    pass
+            self._init_graph_memory()
+        except Exception as e:
+            self.record_error("graph.init", e)
+        return bool(self.graph and getattr(self.graph, "available", False))
+
     def _init_discord(self):
         if not (self.config.get("discord", {}) or {}).get("enabled"):
             return
@@ -1162,7 +1185,9 @@ class KairosEngine:
         item = self.pending.get(pid)
         if not item or item.get("status") != "pending":
             return False
-        if not self.graph or not getattr(self.graph, "available", False):
+        if not self._ensure_graph_ready():
+            err = getattr(self.graph, "error", None) or "knowledge graph is disabled or unavailable"
+            self.record_error("graph.store", err)
             return False
         payload = item.get("payload", {})
         try:
@@ -2465,6 +2490,28 @@ class KairosEngine:
             self.record_error("skill.generate", e)
             return self.skills.generate_skill_code(name, description)
 
+    @staticmethod
+    def _skill_code_uses_venv(code: str) -> bool:
+        """True if generated code tries to create/use a per-skill virtualenv."""
+        low = (code or "").lower()
+        if re.search(r"\b(virtualenv|ensurepip)\b", low):
+            return True
+        if re.search(r"\bvenv\b", low):
+            return True
+        return bool(re.search(
+            r"(?:-m[^\n]{0,20}pip\b|['\"]pip3?['\"]\s*,\s*['\"]install['\"]|"
+            r"\bpip3?\s+install\b)", low))
+
+    @staticmethod
+    def _valid_skill_code(code: str) -> bool:
+        if "def run" not in code or "class " not in code:
+            return False
+        try:
+            compile(code, "<generated_skill>", "exec")
+        except (SyntaxError, ValueError, TypeError):
+            return False
+        return True
+
     def _llm_generate_skill(self, name: str, description: str) -> str:
         system = (
             "You are an expert Python developer writing skills for the Kairos AI agent. "
@@ -2479,11 +2526,21 @@ class KairosEngine:
             "- Set class attributes: `name = \"<name>\"` and `description = \"<description>\"`.\n"
             "- Implement `def run(self, engine, **kwargs)` that actually performs the "
             "described task and returns a string result.\n"
-            "- The `engine` object provides: ask_llm(prompt), search_web(query), "
-            "learn_from_page(url), download_media(url, fmt), read_email(limit), "
-            "send_email(to, subject, body), list_ports(), open_port(device, baud), "
-            "write_port(device, text), read_port(device).\n"
-            "- Use only the Python standard library or PySide6 (for popup windows).\n"
+            "- The `engine` object provides: ask_llm(prompt), search_web(query, max_results=10), "
+            "scrape_page(url), learn_from_page(url), add_memory(content), recall(query, limit=8), "
+            "download_media(url, fmt=\"mp4\"), read_email(limit=10), "
+            "send_email(to, subject, body), list_ports(), open_port(device, baudrate=None), "
+            "close_port(device), write_port(device, text), read_port(device, size=1024).\n"
+            "- Use only the Python standard library, PySide6, or packages already installed "
+            "in Kairos's Python environment.\n"
+            "- Never create or use a virtual environment; never call `venv`, `virtualenv`, "
+            "`ensurepip`, `pip` or `pip install`, and never hardcode OS-specific paths such as "
+            "`Scripts\\python.exe` or `bin/python`. Kairos executes skills with its own "
+            "Python interpreter on Windows, Linux and macOS.\n"
+            "- If the skill uses PySide6 widgets or windows, also set `uses_ui = True` on the "
+            "skill class so Kairos runs it on the GUI thread.\n"
+            "- Use `pathlib.Path` and `os.path.expanduser` for file paths; do not assume a "
+            "specific operating system or drive letter.\n"
             "- Do not import Kairos modules other than `kairos.skills.base`.\n"
             "Output the code now."
         )
@@ -2494,8 +2551,26 @@ class KairosEngine:
                 user += f"\n\nRELEVANT EXISTING KNOWLEDGE (context only):\n{g}"
         code = self.ask_llm(user, system_prompt=system, use_character=False)
         code = self._strip_code_fences(code)
-        if "def run" not in code or "class " not in code:
+        if not self._valid_skill_code(code):
             raise RuntimeError("LLM returned invalid skill code.")
+        if self._skill_code_uses_venv(code):
+            correction = (
+                "Rewrite the Kairos skill WITHOUT any virtual environment or pip usage. "
+                "Kairos already runs skills with its own Python interpreter on Windows, "
+                "Linux and macOS; a generated skill must never create a venv or install "
+                "packages. Use only the Python standard library, PySide6, or packages "
+                "already installed in Kairos. Return ONLY Python code.\n\n"
+                "Previous code:\n" + code[:6000]
+            )
+            code2 = self._strip_code_fences(
+                self.ask_llm(correction, system_prompt=system, use_character=False))
+            if self._valid_skill_code(code2) and not self._skill_code_uses_venv(code2):
+                code = code2
+            else:
+                raise RuntimeError(
+                    "Generated skill code depends on a virtual environment, which Kairos "
+                    "does not support; describe the task using the standard library, "
+                    "PySide6, or packages already installed in Kairos.")
         return code
 
     def _strip_code_fences(self, code: str) -> str:

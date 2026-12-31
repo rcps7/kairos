@@ -75,14 +75,77 @@ def _download(url: str, dest: Path):
 
 
 def _extract(archive: Path, dest: Path):
+    """Extract regular files from a Ladybug runtime archive.
+
+    Linux and macOS release tarballs contain versioned shared libraries plus
+    unversioned symlinks (e.g. ``liblbug.so -> liblbug.so.0.20.4``). The
+    generic safety helper rejects all links, so extract only regular files and
+    directories here; symlinks are ignored (never created) and
+    ``_find_library`` locates the versioned library instead.
+    """
     dest.mkdir(parents=True, exist_ok=True)
     from kairos import safety
-    safety.safe_extract(archive, dest)
+    if archive.suffix.lower() == ".zip":
+        return safety.safe_extract(archive, dest)
+    with tarfile.open(archive) as tf:
+        members = tf.getmembers()
+        if len(members) > safety.MAX_ARCHIVE_ENTRIES:
+            raise ValueError("Archive contains too many entries.")
+        seen = set()
+        total = 0
+        selected = []
+        for member in members:
+            if not safety._safe_member_name(member.name):
+                raise ValueError(f"Unsafe path in archive: {member.name}")
+            if member.name in seen:
+                raise ValueError(f"Duplicate entry in archive: {member.name}")
+            seen.add(member.name)
+            target = (dest / member.name).resolve()
+            if not safety._within(str(dest), str(target)):
+                raise ValueError(f"Unsafe path in archive: {member.name}")
+            if member.issym() or member.islnk():
+                continue
+            if member.isdev() or member.isfifo():
+                raise ValueError(f"Archive contains a special file: {member.name}")
+            if member.isfile():
+                total += max(0, int(member.size))
+                if total > safety.MAX_UNCOMPRESSED_BYTES:
+                    raise ValueError("Archive expands beyond the allowed size.")
+            if member.isfile() or member.isdir():
+                selected.append((member, target))
+        for member, target in selected:
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            src = tf.extractfile(member)
+            if src is None:
+                continue
+            with src, open(target, "wb") as out:
+                shutil.copyfileobj(src, out)
+    return dest
 
 
 def _find(root: Path, names):
     for p in root.rglob("*"):
         if p.name in names and p.is_file():
+            return p
+    return None
+
+
+def _find_library(root: Path, names):
+    """Find a shared library, including versioned Linux/macOS file names."""
+    found = _find(root, names)
+    if found:
+        return found
+    stems = {n[:-len(".dylib")] for n in names if n.endswith(".dylib")}
+    for p in sorted(root.rglob("*")):
+        if not p.is_file():
+            continue
+        if any(p.name.startswith(n + ".") for n in names if n.endswith(".so")):
+            return p
+        if p.name.endswith(".dylib") and any(
+                p.name.startswith(stem + ".") for stem in stems):
             return p
     return None
 
@@ -173,15 +236,17 @@ def ensure_runtime(force: bool = False) -> dict:
                 _download(DOWNLOAD_BASE.format(ver=ver, asset=asset), archive)
             extract_dir = runtime_dir / "_extract"
             _extract(archive, extract_dir)
-            found = _find(extract_dir, lib_names)
+            found = _find_library(extract_dir, lib_names)
             if not found:
                 raise RuntimeError(f"shared library not found in {asset}")
-            lib_path = runtime_dir / found.name
+            # Copy to the canonical (unversioned) name the C-API backend
+            # expects. Release tarballs only provide that name via symlinks,
+            # which are intentionally not extracted.
+            lib_path = runtime_dir / lib_names[0]
             shutil.copy2(found, lib_path)
         except Exception as e:
             logger.error("Failed to obtain Ladybug runtime: %s", e)
-            _prepared = {"available": False, "error": str(e), "runtime_dir": str(runtime_dir)}
-            return _prepared
+            return {"available": False, "error": str(e), "runtime_dir": str(runtime_dir)}
 
     # 2. Windows transitive dependencies
     if sys.platform == "win32":
